@@ -12,6 +12,8 @@ import {
   ShieldCheck,
   UserCheck,
   Loader2,
+  Database,
+  Sparkles,
 } from 'lucide-react';
 import { fetchApi } from '@/lib/api';
 import { formatPaise } from '@/lib/utils';
@@ -65,7 +67,7 @@ export default function AdminPage() {
   const toast = useToast();
   const { user, isLoading: isAuthLoading } = useAuth();
   const isAdmin = !isAuthLoading && user?.role === 'ADMIN';
-  const [activeTab, setActiveTab] = useState<'stats' | 'verification' | 'ledger' | 'audit'>('stats');
+  const [activeTab, setActiveTab] = useState<'stats' | 'verification' | 'ledger' | 'audit' | 'search'>('stats');
 
   // Stats query
   const { data: stats, isLoading: statsLoading } = useQuery<AdminStats>({
@@ -140,6 +142,25 @@ export default function AdminPage() {
     },
   });
 
+  const searchStatusQuery = useQuery<any>({
+    queryKey: ['admin-search-status'],
+    enabled: isAdmin,
+    queryFn: () => fetchApi('/admin/search/status'),
+  });
+
+  const reindexSearchMutation = useMutation({
+    mutationFn: () => fetchApi<any>('/admin/search/reindex', { method: 'POST' }),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['admin-search-status'] });
+      toast.success(
+        `Reindexed ${res?.indexedPostgresCount ?? 0} doctors into pgvector HNSW (${res?.indexedElasticsearchCount ?? 0} in Elasticsearch).`,
+      );
+    },
+    onError: (err: any) => {
+      toast.error(`Reindex error: ${err.message || 'Operation failed'}`);
+    },
+  });
+
   return (
     <RoleGuard allowedRoles={['ADMIN']}>
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
@@ -176,6 +197,12 @@ export default function AdminPage() {
             className={`px-3.5 py-2 rounded-lg transition-colors whitespace-nowrap ${activeTab === 'audit' ? 'bg-white dark:bg-slate-900 text-teal-600 dark:text-teal-400 shadow-sm' : 'text-slate-500'}`}
           >
             Audit Trail
+          </button>
+          <button
+            onClick={() => setActiveTab('search')}
+            className={`px-3.5 py-2 rounded-lg transition-colors whitespace-nowrap ${activeTab === 'search' ? 'bg-white dark:bg-slate-900 text-teal-600 dark:text-teal-400 shadow-sm' : 'text-slate-500'}`}
+          >
+            Search &amp; Vector DB
           </button>
         </div>
       </div>
@@ -440,6 +467,68 @@ export default function AdminPage() {
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Search & Vector Index Health Tab */}
+      {activeTab === 'search' && (
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Database className="w-4 h-4 text-teal-600" aria-hidden="true" />
+                <span>Elasticsearch (Lucene) &amp; pgvector HNSW Indexes</span>
+              </h2>
+              <p className="text-xs text-slate-400">
+                Real-time synchronization for semantic symptom discovery and clinical knowledge RAG
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => reindexSearchMutation.mutate()}
+              disabled={reindexSearchMutation.isPending}
+              className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-sm flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{reindexSearchMutation.isPending ? 'Reindexing...' : 'Rebuild Vector & Search Index'}</span>
+            </button>
+          </div>
+
+          {searchStatusQuery.isLoading ? (
+            <div className="p-12 text-center">
+              <Loader2 className="w-8 h-8 animate-spin text-teal-600 mx-auto" />
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5">
+                <span className="text-xs text-slate-400 font-semibold">Active Hybrid Engine</span>
+                <p className="text-sm font-mono font-bold text-teal-700 dark:text-teal-300">
+                  {searchStatusQuery.data?.engine || 'pgvector-hybrid'}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Lucene/ES Connected: {searchStatusQuery.data?.searchEngine?.connected ? 'Yes' : 'Fallback (Postgres tsvector + pg_trgm)'}
+                </p>
+              </div>
+              <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5">
+                <span className="text-xs text-slate-400 font-semibold">Vector Index (pgvector)</span>
+                <p className="text-lg font-bold text-slate-900 dark:text-white">
+                  {searchStatusQuery.data?.indexes?.indexedDoctors ?? 0} / {searchStatusQuery.data?.indexes?.verifiedActiveDoctors ?? 0} Doctors
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  {searchStatusQuery.data?.vectorDatabase?.indexType} • {searchStatusQuery.data?.vectorDatabase?.dimensions || 384}-d
+                </p>
+              </div>
+              <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5">
+                <span className="text-xs text-slate-400 font-semibold">Clinical RAG Knowledge Chunks</span>
+                <p className="text-lg font-bold text-slate-900 dark:text-white">
+                  {searchStatusQuery.data?.indexes?.knowledgeChunks ?? 0} Chunks
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  PostgreSQL `ai_knowledge_chunks` HNSW + GIN
+                </p>
+              </div>
             </div>
           )}
         </div>

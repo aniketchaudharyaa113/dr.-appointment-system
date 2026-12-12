@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -11,6 +11,8 @@ import {
   ShieldCheck,
   AlertCircle,
   Activity,
+  Search,
+  BookOpen,
 } from 'lucide-react';
 import { fetchApi } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
@@ -54,11 +56,21 @@ interface HealthPassportResponse {
 
 export default function HealthPassportPage() {
   const { user: currentUser, isLoading: isAuthLoading } = useAuth();
+  const [knowledgeQueryText, setKnowledgeQueryText] = useState('telehealth video consultation');
 
   const passportQuery = useQuery({
     queryKey: ['patient-health-passport', currentUser?.id],
     enabled: Boolean(currentUser),
     queryFn: () => fetchApi<HealthPassportResponse>('/patients/health-passport'),
+  });
+
+  const protocolSearch = useQuery<{
+    results: Array<{ id: string; source: string; title: string; excerpt: string }>;
+  }>({
+    queryKey: ['passport-knowledge', knowledgeQueryText],
+    enabled: Boolean(currentUser) && knowledgeQueryText.trim().length >= 3,
+    queryFn: () =>
+      fetchApi(`/search/knowledge?q=${encodeURIComponent(knowledgeQueryText.trim())}&limit=3`),
   });
 
   if (isAuthLoading) {
@@ -270,6 +282,55 @@ export default function HealthPassportPage() {
               )}
             </section>
           </div>
+
+          {/* Clinical Protocol Knowledge Lookup (pgvector RAG) */}
+          <section className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4 print:hidden">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold flex items-center gap-2 text-slate-900 dark:text-white">
+                  <BookOpen className="w-5 h-5 text-emerald-600" aria-hidden="true" />
+                  <span>Clinical Protocol &amp; Policy Lookup (pgvector RAG)</span>
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Search verified triage guidelines, lab prep instructions, and telehealth policies.
+                </p>
+              </div>
+              <search className="w-full sm:w-80">
+                <label htmlFor="passport-knowledge-search" className="visually-hidden">
+                  Search clinical guidelines
+                </label>
+                <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                  <Search className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+                  <input
+                    id="passport-knowledge-search"
+                    type="search"
+                    value={knowledgeQueryText}
+                    onChange={(e) => setKnowledgeQueryText(e.target.value)}
+                    placeholder="e.g. chest pain, video consent, refund"
+                    className="w-full bg-transparent text-xs text-slate-900 dark:text-white focus:outline-none"
+                  />
+                </div>
+              </search>
+            </div>
+            {protocolSearch.data && protocolSearch.data.results.length > 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {protocolSearch.data.results.map((item) => (
+                  <div
+                    key={item.id}
+                    className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60 space-y-1.5"
+                  >
+                    <p className="text-xs font-bold text-emerald-700 dark:text-emerald-300">{item.title}</p>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">{item.excerpt}</p>
+                    <span className="text-[10px] font-mono text-slate-400 block">{item.source}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400">
+                Enter a clinical keyword to retrieve indexed protocol excerpts.
+              </p>
+            )}
+          </section>
         </>
       )}
     </div>

@@ -44,7 +44,6 @@ interface DoctorProfile {
   user: {
     id: string;
     name: string;
-    email: string;
   };
 }
 
@@ -81,6 +80,7 @@ export default function DoctorProfilePage() {
   } | null>(null);
   const [holdSecondsLeft, setHoldSecondsLeft] = useState<number>(0);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [waitlistMsg, setWaitlistMsg] = useState<string | null>(null);
 
   const doctorQuery = useQuery<DoctorProfile>({
     queryKey: ['doctor', doctorId],
@@ -166,6 +166,24 @@ export default function DoctorProfilePage() {
     },
     onSuccess: (appt) => {
       router.push(`/checkout/${appt.id}`);
+    },
+    onError: (err: Error) => {
+      setActionError(err.message);
+    },
+  });
+
+  const waitlistMutation = useMutation({
+    mutationFn: () =>
+      fetchApi<{ id: string; status: string }>('/waitlist/join', {
+        method: 'POST',
+        body: JSON.stringify({
+          doctorId,
+          slotDate: selectedDate,
+        }),
+      }),
+    onSuccess: () => {
+      setWaitlistMsg(`Joined priority waitlist for ${selectedDate}. We will notify you automatically if a slot frees up.`);
+      setActionError(null);
     },
     onError: (err: Error) => {
       setActionError(err.message);
@@ -391,12 +409,13 @@ export default function DoctorProfilePage() {
             {/* Date Selection: Quick Tabs + Calendar Picker */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                <label htmlFor="doctor-slot-date" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Consultation Date
                 </label>
                 <div className="flex items-center gap-1.5 text-xs text-slate-500">
-                  <CalendarIcon className="w-3.5 h-3.5 text-teal-600" />
+                  <CalendarIcon className="w-3.5 h-3.5 text-teal-600" aria-hidden="true" />
                   <input
+                    id="doctor-slot-date"
                     type="date"
                     min={getIstDateOffset(0)}
                     max={getIstDateOffset(30)}
@@ -446,9 +465,9 @@ export default function DoctorProfilePage() {
             {/* Slots Grid & Legend */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
+                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
                   Available Time Slots ({selectedDate})
-                </label>
+                </span>
                 {/* Slot Status Legend */}
                 <div className="flex items-center gap-2.5 text-[10px] text-slate-500 dark:text-slate-400">
                   <span className="flex items-center gap-1">
@@ -470,9 +489,21 @@ export default function DoctorProfilePage() {
                   ))}
                 </div>
               ) : slots.length === 0 ? (
-                <p className="text-xs text-slate-400 py-4 text-center">
-                  No consultation slots configured for this date.
-                </p>
+                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-center space-y-2.5">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    No open consultation slots on {selectedDate}.
+                  </p>
+                  {user?.role === 'PATIENT' && (
+                    <button
+                      type="button"
+                      disabled={waitlistMutation.isPending}
+                      onClick={() => waitlistMutation.mutate()}
+                      className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold transition-colors disabled:opacity-50"
+                    >
+                      {waitlistMutation.isPending ? 'Joining Waitlist...' : `Join Priority Waitlist (${selectedDate})`}
+                    </button>
+                  )}
+                </div>
               ) : (
                 <div className="grid grid-cols-2 gap-2.5 max-h-72 overflow-y-auto pr-1">
                   {slots.map((slot) => {
@@ -528,6 +559,12 @@ export default function DoctorProfilePage() {
                 <p className="text-[11px] text-amber-800/80 dark:text-amber-300/80 leading-relaxed">
                   Slot <span className="font-bold">{selectedSlot.displayTime} IST</span> is locked in Redis exclusively for you. Complete booking & payment before expiration.
                 </p>
+              </div>
+            )}
+
+            {waitlistMsg && (
+              <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-medium text-emerald-800 dark:text-emerald-200">
+                {waitlistMsg}
               </div>
             )}
 

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -57,6 +57,22 @@ export default function MyAppointmentsPage() {
   const [reviewRating, setReviewRating] = useState<number>(5);
   const [reviewComment, setReviewComment] = useState<string>('');
   const [actionMsg, setActionMsg] = useState<string | null>(null);
+  const cancelDialogRef = useRef<HTMLDialogElement>(null);
+  const reviewDialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const d = cancelDialogRef.current;
+    if (!d) return;
+    if (cancelModalApt && !d.open) d.showModal();
+    else if (!cancelModalApt && d.open) d.close();
+  }, [cancelModalApt]);
+
+  useEffect(() => {
+    const d = reviewDialogRef.current;
+    if (!d) return;
+    if (reviewModalApt && !d.open) d.showModal();
+    else if (!reviewModalApt && d.open) d.close();
+  }, [reviewModalApt]);
 
   const { user } = useAuth();
 
@@ -169,11 +185,12 @@ export default function MyAppointmentsPage() {
       )}
 
       {/* Search & Filter Bar */}
-      <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
+      <search className="block p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
           <div>
-            <label className="block text-slate-500 font-medium mb-1">Status</label>
+            <label htmlFor="appt-filter-status" className="block text-slate-500 font-medium mb-1">Status</label>
             <select
+              id="appt-filter-status"
               value={selectedStatus}
               onChange={(e) => setSelectedStatus(e.target.value)}
               className="w-full p-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
@@ -188,8 +205,9 @@ export default function MyAppointmentsPage() {
             </select>
           </div>
           <div>
-            <label className="block text-slate-500 font-medium mb-1">Consultation Mode</label>
+            <label htmlFor="appt-filter-mode" className="block text-slate-500 font-medium mb-1">Consultation Mode</label>
             <select
+              id="appt-filter-mode"
               value={selectedMode}
               onChange={(e) => setSelectedMode(e.target.value)}
               className="w-full p-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
@@ -201,8 +219,9 @@ export default function MyAppointmentsPage() {
             </select>
           </div>
           <div>
-            <label className="block text-slate-500 font-medium mb-1">From Date</label>
+            <label htmlFor="appt-filter-from" className="block text-slate-500 font-medium mb-1">From Date</label>
             <input
+              id="appt-filter-from"
               type="date"
               value={fromDate}
               onChange={(e) => setFromDate(e.target.value)}
@@ -210,8 +229,9 @@ export default function MyAppointmentsPage() {
             />
           </div>
           <div>
-            <label className="block text-slate-500 font-medium mb-1">To Date</label>
+            <label htmlFor="appt-filter-to" className="block text-slate-500 font-medium mb-1">To Date</label>
             <input
+              id="appt-filter-to"
               type="date"
               value={toDate}
               onChange={(e) => setToDate(e.target.value)}
@@ -235,7 +255,7 @@ export default function MyAppointmentsPage() {
             </button>
           </div>
         )}
-      </div>
+      </search>
 
       {/* Tabs */}
       <div className="flex border-b border-slate-200 dark:border-slate-800 text-sm font-semibold">
@@ -427,16 +447,26 @@ export default function MyAppointmentsPage() {
         </div>
       )}
 
-      {/* Cancellation Modal */}
-      {cancelModalApt && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 max-w-md w-full border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4">
+      {/* Native Accessible Cancellation Modal */}
+      <dialog
+        ref={cancelDialogRef}
+        aria-labelledby="cancel-dialog-title"
+        onClose={() => {
+          if (cancelDialogRef.current) cancelDialogRef.current.returnValue = '';
+          setCancelModalApt(null);
+        }}
+        className="bg-white dark:bg-slate-900 rounded-3xl p-6 max-w-md w-[min(92dvw,28rem)] border border-slate-200 dark:border-slate-800 shadow-2xl backdrop:bg-black/50 backdrop:backdrop-blur-sm space-y-4"
+      >
+        {cancelModalApt && (
+          <>
             <div className="flex items-center gap-3 text-rose-600">
               <div className="w-10 h-10 rounded-full bg-rose-100 dark:bg-rose-950 flex items-center justify-center">
-                <AlertTriangle className="w-5 h-5" />
+                <AlertTriangle className="w-5 h-5" aria-hidden="true" />
               </div>
               <div>
-                <h3 className="font-bold text-base text-slate-900 dark:text-white">Cancel Appointment?</h3>
+                <h2 id="cancel-dialog-title" className="font-bold text-base text-slate-900 dark:text-white">
+                  Cancel Appointment?
+                </h2>
                 <p className="text-xs text-slate-500">Slot will be freed immediately</p>
               </div>
             </div>
@@ -457,8 +487,9 @@ export default function MyAppointmentsPage() {
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
                 type="button"
+                autoFocus
                 onClick={() => setCancelModalApt(null)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
                 Keep Appointment
               </button>
@@ -471,31 +502,39 @@ export default function MyAppointmentsPage() {
                 {cancelMutation.isPending ? 'Cancelling...' : 'Confirm Cancellation'}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </dialog>
 
-      {/* Review Modal */}
-      {reviewModalApt && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 max-w-md w-full border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4">
+      {/* Native Accessible Review Modal */}
+      <dialog
+        ref={reviewDialogRef}
+        aria-labelledby="review-dialog-title"
+        onClose={() => {
+          if (reviewDialogRef.current) reviewDialogRef.current.returnValue = '';
+          setReviewModalApt(null);
+        }}
+        className="bg-white dark:bg-slate-900 rounded-3xl p-6 max-w-md w-[min(92dvw,28rem)] border border-slate-200 dark:border-slate-800 shadow-2xl backdrop:bg-black/50 backdrop:backdrop-blur-sm space-y-4"
+      >
+        {reviewModalApt && (
+          <>
             <div className="flex items-center gap-3 text-amber-500">
               <div className="w-10 h-10 rounded-full bg-amber-100 dark:bg-amber-950 flex items-center justify-center">
-                <Star className="w-5 h-5 fill-current" />
+                <Star className="w-5 h-5 fill-current" aria-hidden="true" />
               </div>
               <div>
-                <h3 className="font-bold text-base text-slate-900 dark:text-white">
+                <h2 id="review-dialog-title" className="font-bold text-base text-slate-900 dark:text-white">
                   Rate Your Consultation
-                </h3>
+                </h2>
                 <p className="text-xs text-slate-500">with {reviewModalApt.doctorName}</p>
               </div>
             </div>
 
             <div className="space-y-3">
               <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
+                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
                   Overall Rating
-                </label>
+                </span>
                 <div className="flex items-center gap-2">
                   {[1, 2, 3, 4, 5].map((star) => (
                     <button
@@ -503,10 +542,12 @@ export default function MyAppointmentsPage() {
                       type="button"
                       onClick={() => setReviewRating(star)}
                       className="p-1 text-amber-500 hover:scale-110 transition-transform"
-                      title={`${star} Star${star > 1 ? 's' : ''}`}
+                      aria-label={`Rate ${star} out of 5 stars`}
+                      aria-pressed={star <= reviewRating}
                     >
                       <Star
                         className={`w-7 h-7 ${star <= reviewRating ? 'fill-current' : 'text-slate-300 dark:text-slate-600'}`}
+                        aria-hidden="true"
                       />
                     </button>
                   ))}
@@ -517,10 +558,11 @@ export default function MyAppointmentsPage() {
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
+                <label htmlFor="review-comment-input" className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
                   Comments (Optional, max 1000 characters)
                 </label>
                 <textarea
+                  id="review-comment-input"
                   value={reviewComment}
                   onChange={(e) => setReviewComment(e.target.value.slice(0, 1000))}
                   placeholder="Share your experience regarding the doctor's communication, diagnosis, and care..."
@@ -537,7 +579,7 @@ export default function MyAppointmentsPage() {
               <button
                 type="button"
                 onClick={() => setReviewModalApt(null)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
                 Cancel
               </button>
@@ -556,9 +598,9 @@ export default function MyAppointmentsPage() {
                 {reviewMutation.isPending ? 'Submitting...' : 'Submit Review'}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </dialog>
     </div>
   );
 }
