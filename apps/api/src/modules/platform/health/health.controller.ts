@@ -29,11 +29,16 @@ export class HealthController {
   @ApiResponse({ status: 503, description: 'One or more dependencies are unhealthy' })
   async getReadiness(@Res() res: FastifyReply) {
     let dbHealthy = false;
+    let pgvectorHealthy = false;
     let redisHealthy = false;
 
     try {
       await this.prisma.$queryRaw`SELECT 1`;
       dbHealthy = true;
+      const vecExt = await this.prisma.$queryRaw<Array<{ extversion: string }>>`
+        SELECT extversion FROM pg_extension WHERE extname = 'vector';
+      `;
+      pgvectorHealthy = vecExt.length > 0;
     } catch {
       dbHealthy = false;
     }
@@ -52,6 +57,7 @@ export class HealthController {
     return res.status(statusCode).send({
       status: isHealthy ? 'ok' : 'degraded',
       db: dbHealthy,
+      pgvector: pgvectorHealthy,
       redis: redisHealthy,
       timestamp: new Date().toISOString(),
     });

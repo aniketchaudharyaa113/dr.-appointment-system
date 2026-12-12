@@ -1,8 +1,11 @@
-import { Injectable, NotFoundException, BadRequestException, Inject } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, Inject, Optional, forwardRef } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../platform/database/prisma.service';
 import { RedisService } from '../../platform/redis/redis.service';
 import { SlotService, NEXT_SLOT_NONE_SENTINEL } from './slot.service';
+import { DoctorRepository } from '../repositories/doctor.repository';
+import { DoctorPresenter } from '../presenters/doctor.presenter';
+import { SearchIndexService } from '../../search/services/search-index.service';
 import { getIstDayBoundsUtc, getIstDateString } from '../../../common/utils/ist-time';
 import { UpdateDoctorAvailabilityInput, UpdateDoctorProfileInput } from '@medibook/shared';
 
@@ -26,6 +29,9 @@ export class DoctorService {
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(RedisService) private readonly redis: RedisService,
     @Inject(SlotService) private readonly slotService: SlotService,
+    @Inject(DoctorRepository) private readonly doctorRepo: DoctorRepository,
+    @Inject(DoctorPresenter) private readonly presenter: DoctorPresenter,
+    @Optional() @Inject(forwardRef(() => SearchIndexService)) private readonly searchIndex?: SearchIndexService,
   ) {}
 
   /**
@@ -314,252 +320,56 @@ export class DoctorService {
   }
 
   async getDoctorById(doctorId: string) {
-    const doctor = await this.prisma.doctor.findUnique({
-      where: { id: doctorId },
-      include: {
-        user: { select: { id: true, name: true, isActive: true } },
-        availability: true,
-        reviews: {
-          include: { patient: { select: { name: true } } },
-          orderBy: { createdAt: 'desc' },
-          take: 10,
-        },
-      },
-    });
-
+    const doctor = await this.doctorRepo.findPublicVerifiedById(doctorId);
     if (!doctor || !doctor.isVerified || !doctor.user.isActive) {
       throw new NotFoundException('Doctor not found');
     }
-
-    return {
-      id: doctor.id,
-      userId: doctor.userId,
-      specialty: doctor.specialty,
-      qualifications: doctor.qualifications,
-      experienceYears: doctor.experienceYears,
-      clinicName: doctor.clinicName,
-      clinicAddress: doctor.clinicAddress,
-      clinicLat: doctor.clinicLat,
-      clinicLng: doctor.clinicLng,
-      consultationFeePaise: doctor.consultationFeePaise,
-      photoUrl: doctor.photoUrl,
-      isVerified: doctor.isVerified,
-      user: {
-        id: doctor.user.id,
-        name: doctor.user.name,
-      },
-      availability: doctor.availability,
-      reviews: doctor.reviews.map((r) => ({
-        id: r.id,
-        rating: r.rating,
-        comment: r.comment,
-        patientName: r.patient.name,
-        createdAt: r.createdAt.toISOString(),
-      })),
-      averageRating: Math.round(doctor.ratingAvg * 10) / 10,
-      reviewCount: doctor.ratingCount,
-    };
+    return this.presenter.presentPublicDoctor(doctor);
   }
 
   async getDoctorDashboard(userId: string) {
-    const doctor = await this.prisma.doctor.findUnique({
-      where: { userId },
-      include: {
-        user: true,
-        leaves: { orderBy: { startDate: 'desc' } },
-      },
-    });
-
+    const doctor = await this.doctorRepo.findDashboardSourceByUserId(userId);
     if (!doctor) {
       throw new NotFoundException('Doctor profile not found');
     }
 
     const { start: startOfDay, end: endOfDay } = getIstDayBoundsUtc(getIstDateString(new Date()));
     const now = new Date();
+    const aggregations = await this.doctorRepo.loadDashboardAggregations(
+      doctor.id,
+      startOfDay,
+      endOfDay,
+      now,
+    );
 
-    const [
-      doctorLedgers,
-      todayAppts,
-      upcomingCount,
-      completedCount,
-      cancelledCount,
-      recentReviews,
-    ] = await Promise.all([
-      this.prisma.ledgerEntry.findMany({
-        where: {
-          accountType: 'DOCTOR_PAYABLE',
-          entryType: 'CREDIT',
-          payment: { appointment: { doctorId: doctor.id } },
-        },
-        orderBy: { createdAt: 'desc' },
-      }),
-      this.prisma.appointment.findMany({
-        where: {
-          doctorId: doctor.id,
-          slotTime: { gte: startOfDay, lte: endOfDay },
-          status: { in: ['CONFIRMED', 'IN_PROGRESS', 'COMPLETED'] },
-        },
-        include: {
-          patient: { select: { id: true, name: true, phone: true } },
-          consultation: true,
-        },
-        orderBy: { slotTime: 'asc' },
-      }),
-      this.prisma.appointment.count({
-        where: {
-          doctorId: doctor.id,
-          slotTime: { gt: now },
-          status: 'CONFIRMED',
-        },
-      }),
-      this.prisma.appointment.count({
-        where: {
-          doctorId: doctor.id,
-          status: 'COMPLETED',
-        },
-      }),
-      this.prisma.appointment.count({
-        where: {
-          doctorId: doctor.id,
-          status: 'CANCELLED',
-        },
-      }),
-      this.prisma.review.findMany({
-        where: { doctorId: doctor.id },
-        include: {
-          appointment: {
-            select: {
-              patient: { select: { name: true } },
-            },
-          },
-        },
-        orderBy: { createdAt: 'desc' },
-        take: 10,
-      }),
-    ]);
-
-    const totalEarningsPaise = doctorLedgers.reduce((sum, e) => sum + e.amountPaise, 0);
-
-    // Weekly earnings breakdown for chart
-    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    const dailyEarningsMap = new Map<string, number>();
-    for (let i = 6; i >= 0; i--) {
-      const d = new Date(now.getTime() - i * 24 * 60 * 60 * 1000);
-      dailyEarningsMap.set(dayNames[d.getDay()], 0);
-    }
-    for (const entry of doctorLedgers) {
-      const diffDays = Math.floor((now.getTime() - entry.createdAt.getTime()) / (24 * 60 * 60 * 1000));
-      if (diffDays >= 0 && diffDays < 7) {
-        const dayStr = dayNames[entry.createdAt.getDay()];
-        const current = dailyEarningsMap.get(dayStr) || 0;
-        dailyEarningsMap.set(dayStr, current + Math.round(entry.amountPaise / 100));
-      }
-    }
-
-    const earningsChart = Array.from(dailyEarningsMap.entries()).map(([day, earnings]) => ({
-      day,
-      earnings,
-    }));
-
-    return {
-      doctorId: doctor.id,
-      doctorName: doctor.user.name,
-      specialty: doctor.specialty,
-      isVerified: doctor.isVerified,
-      verificationStatus: doctor.verificationStatus,
-      licenseNumber: doctor.licenseNumber,
-      photoUrl: doctor.photoUrl,
-      stats: {
-        totalEarningsPaise,
-        totalConsultations: completedCount,
-        todayQueueCount: todayAppts.length,
-        upcomingCount,
-        cancelledCount,
-      },
-      earningsChart,
-      todayQueue: todayAppts.map((a) => ({
-        id: a.id,
-        bookingRef: a.bookingRef,
-        patientName: a.patient.name,
-        patientPhone: a.patient.phone,
-        slotTime: a.slotTime.toISOString(),
-        consultationMode: a.consultationMode,
-        status: a.status,
-        chiefComplaint: a.notes || 'General medical follow-up',
-        sessionStatus: a.consultation?.status || 'SCHEDULED',
-      })),
-      leaves: doctor.leaves.map((l) => ({
-        id: l.id,
-        startDate: l.startDate.toISOString().slice(0, 10),
-        endDate: l.endDate.toISOString().slice(0, 10),
-        reason: l.reason,
-      })),
-      reviews: recentReviews.map((r) => ({
-        id: r.id,
-        rating: r.rating,
-        comment: r.comment,
-        patientName: r.appointment?.patient?.name || 'Verified Patient',
-        createdAt: r.createdAt.toISOString(),
-      })),
-    };
+    return this.presenter.presentDashboard({
+      doctor,
+      ...aggregations,
+      now,
+    });
   }
 
   async getDoctorProfile(userId: string) {
-    const doctor = await this.prisma.doctor.findUnique({
-      where: { userId },
-      include: {
-        user: { select: { id: true, name: true, email: true, phone: true } },
-        availability: { orderBy: [{ dayOfWeek: 'asc' }, { startTime: 'asc' }] },
-      },
-    });
-
+    const doctor = await this.doctorRepo.findProfileByUserId(userId);
     if (!doctor) {
       throw new NotFoundException('Doctor profile not found');
     }
-
-    return {
-      id: doctor.id,
-      userId: doctor.userId,
-      name: doctor.user.name,
-      email: doctor.user.email,
-      phone: doctor.user.phone,
-      specialty: doctor.specialty,
-      qualifications: doctor.qualifications,
-      experienceYears: doctor.experienceYears,
-      clinicName: doctor.clinicName,
-      clinicAddress: doctor.clinicAddress,
-      consultationFeePaise: doctor.consultationFeePaise,
-      licenseNumber: doctor.licenseNumber,
-      isVerified: doctor.isVerified,
-      verificationStatus: doctor.verificationStatus,
-      photoUrl: doctor.photoUrl,
-      availability: doctor.availability,
-    };
+    return this.presenter.presentPrivateProfile(doctor);
   }
 
   async updateDoctorProfile(userId: string, input: UpdateDoctorProfileInput) {
-    const doctor = await this.prisma.doctor.findUnique({ where: { userId } });
+    const doctor = await this.doctorRepo.findByUserId(userId);
     if (!doctor) {
       throw new NotFoundException('Doctor profile not found');
     }
 
-    return this.prisma.doctor.update({
-      where: { id: doctor.id },
-      data: {
-        specialty: input.specialty,
-        qualifications: input.qualifications,
-        experienceYears: input.experienceYears,
-        clinicName: input.clinicName,
-        clinicAddress: input.clinicAddress,
-        consultationFeePaise: input.consultationFeePaise,
-        licenseNumber: input.licenseNumber,
-        photoUrl: input.photoUrl,
-      },
-    });
+    const updated = await this.doctorRepo.updateProfile(doctor.id, input);
+    await this.searchIndex?.syncDoctor(doctor.id).catch(() => {});
+    return updated;
   }
 
   async updateDoctorAvailability(userId: string, input: UpdateDoctorAvailabilityInput) {
-    const doctor = await this.prisma.doctor.findUnique({ where: { userId } });
+    const doctor = await this.doctorRepo.findByUserId(userId);
     if (!doctor) {
       throw new NotFoundException('Doctor profile not found');
     }
@@ -599,28 +409,7 @@ export class DoctorService {
       }
     }
 
-    const updated = await this.prisma.$transaction(async (tx) => {
-      await tx.availability.deleteMany({
-        where: { doctorId: doctor.id },
-      });
-
-      if (input.slots.length > 0) {
-        await tx.availability.createMany({
-          data: input.slots.map((s: { dayOfWeek: number; startTime: string; endTime: string; slotDurationMinutes?: number }) => ({
-            doctorId: doctor.id,
-            dayOfWeek: s.dayOfWeek,
-            startTime: s.startTime.length === 5 ? `${s.startTime}:00` : s.startTime,
-            endTime: s.endTime.length === 5 ? `${s.endTime}:00` : s.endTime,
-            slotDurationMinutes: s.slotDurationMinutes || 15,
-          })),
-        });
-      }
-
-      return tx.availability.findMany({
-        where: { doctorId: doctor.id },
-        orderBy: [{ dayOfWeek: 'asc' }, { startTime: 'asc' }],
-      });
-    });
+    const updated = await this.doctorRepo.replaceAvailability(doctor.id, input.slots);
 
     const redisClient = this.redis.getClient();
     if (redisClient) {

@@ -1,99 +1,46 @@
-import { Injectable, NotFoundException, ConflictException, Inject } from '@nestjs/common';
+import { Injectable, NotFoundException, ConflictException, Inject, Optional, forwardRef } from '@nestjs/common';
 import * as argon2 from 'argon2';
-import { PrismaService } from '../platform/database/prisma.service';
 import { RedisService } from '../platform/redis/redis.service';
 import { AuditService } from '../platform/audit/audit.service';
 import { PaymentService } from '../payments/services/payment.service';
+import { AdminRepository } from './repositories/admin.repository';
+import { AdminPresenter } from './presenters/admin.presenter';
+import { SearchIndexService } from '../search/services/search-index.service';
+import { SearchService } from '../search/services/search.service';
 import { DoctorVerificationStatus } from '@prisma/client';
-import { AdminCreateUserInput } from '@medibook/shared';
+import { AdminCreateUserInput, AdminPaginationQuery } from '@medibook/shared';
 
 @Injectable()
 export class AdminService {
   constructor(
-    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(AdminRepository) private readonly adminRepo: AdminRepository,
+    @Inject(AdminPresenter) private readonly presenter: AdminPresenter,
     @Inject(RedisService) private readonly redis: RedisService,
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(PaymentService) private readonly paymentService: PaymentService,
+    @Optional() @Inject(forwardRef(() => SearchIndexService)) private readonly searchIndex?: SearchIndexService,
+    @Optional() @Inject(forwardRef(() => SearchService)) private readonly searchService?: SearchService,
   ) {}
 
   async getAdminStats() {
-    const fifteenMinutesAgo = new Date(Date.now() - 15 * 60 * 1000);
-    const [
-      pendingDoctorsCount,
-      stuckPaymentsCount,
-      capturedPayments,
-      activeConsultations,
-      totalDoctors,
-      totalPatients,
-    ] = await Promise.all([
-      this.prisma.doctor.count({ where: { verificationStatus: 'PENDING' } }),
-      this.prisma.payment.count({
-        where: { status: 'PENDING', createdAt: { lt: fifteenMinutesAgo } },
-      }),
-      this.prisma.payment.aggregate({
-        where: { status: 'CAPTURED' },
-        _sum: { amountPaise: true },
-      }),
-      this.prisma.consultationSession.count({ where: { status: 'LIVE' } }),
-      this.prisma.doctor.count({ where: { isVerified: true } }),
-      this.prisma.user.count({ where: { role: 'PATIENT' } }),
-    ]);
-
-    return {
-      pendingDoctorsCount,
-      stuckPaymentsCount,
-      totalPlatformRevenuePaise: capturedPayments._sum.amountPaise || 0,
-      activeConsultations,
-      totalDoctors,
-      totalPatients,
-    };
+    return this.adminRepo.getPlatformStats();
   }
 
-  async getLedgerEntries() {
-    const entries = await this.prisma.ledgerEntry.findMany({
-      include: {
-        payment: {
-          select: {
-            id: true,
-            status: true,
-            appointment: { select: { id: true, bookingRef: true } },
-          },
-        },
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 50,
-    });
-
-    return entries.map((e) => ({
-      id: e.id,
-      transactionId: e.transactionId,
-      reference: e.payment?.appointment?.bookingRef || e.transactionId.slice(0, 8),
-      description: e.description || `${e.accountType} ${e.entryType}`,
-      accountType: e.accountType,
-      entryType: e.entryType,
-      amountPaise: e.amountPaise,
-      createdAt: e.createdAt.toISOString(),
-    }));
+  async getLedgerEntries(query?: Partial<AdminPaginationQuery>) {
+    const page = query?.page ?? 1;
+    const limit = query?.limit ?? 50;
+    const { entries } = await this.adminRepo.findLedgerEntries(page, limit);
+    return this.presenter.presentLedgerEntries(entries);
   }
 
-  async getAuditLogs() {
-    const logs = await this.prisma.auditLog.findMany({
-      include: {
-        user: { select: { id: true, name: true, email: true, role: true } },
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 50,
+  async getAuditLogs(query?: Partial<AdminPaginationQuery>) {
+    const { logs } = await this.adminRepo.findAuditLogs({
+      page: query?.page ?? 1,
+      limit: query?.limit ?? 50,
+      action: query?.action,
+      resource: query?.resource,
     });
-
-    return logs.map((l) => ({
-      id: l.id,
-      action: l.action,
-      resource: `${l.resource}${l.resourceId ? `: ${l.resourceId.slice(0, 8)}` : ''}`,
-      actor: l.user ? `${l.user.name} (${l.user.role})` : 'System Worker',
-      ip: l.ipAddress || '127.0.0.1',
-      details: l.details,
-      createdAt: l.createdAt.toISOString(),
-    }));
+    return this.presenter.presentAuditLogs(logs);
   }
 
   async reconcilePayments() {
@@ -102,21 +49,7 @@ export class AdminService {
   }
 
   async getPendingDoctors() {
-    return this.prisma.doctor.findMany({
-      where: { verificationStatus: 'PENDING' },
-      include: {
-        user: {
-          select: {
-            id: true,
-            email: true,
-            name: true,
-            phone: true,
-            createdAt: true,
-          },
-        },
-      },
-      orderBy: { user: { createdAt: 'desc' } },
-    });
+    return this.adminRepo.findPendingDoctors();
   }
 
   async verifyDoctor(
@@ -127,24 +60,13 @@ export class AdminService {
     userAgent?: string,
     rejectionReason?: string,
   ) {
-    const doctor = await this.prisma.doctor.findUnique({
-      where: { id: doctorId },
-      include: { user: true },
-    });
-
+    const doctor = await this.adminRepo.findDoctorWithUser(doctorId);
     if (!doctor) {
       throw new NotFoundException('Doctor profile not found');
     }
 
     const isVerified = status === 'APPROVED';
-
-    const updated = await this.prisma.doctor.update({
-      where: { id: doctorId },
-      data: {
-        verificationStatus: status,
-        isVerified,
-      },
-    });
+    const updated = await this.adminRepo.updateDoctorVerification(doctorId, status, isVerified);
 
     await this.audit.log({
       userId: adminId,
@@ -162,6 +84,12 @@ export class AdminService {
       userAgent,
     });
 
+    await this.searchIndex?.syncDoctor(doctorId).catch(() => {});
+    if (!isVerified) {
+      const redisClient = this.redis.getClient();
+      await redisClient?.del(`cache:next_slot:${doctorId}`).catch(() => {});
+    }
+
     return updated;
   }
 
@@ -172,7 +100,7 @@ export class AdminService {
     userAgent?: string,
   ) {
     const email = input.email.toLowerCase();
-    const existing = await this.prisma.user.findUnique({ where: { email } });
+    const existing = await this.adminRepo.findUserByEmail(email);
     if (existing) {
       throw new ConflictException('A user with this email already exists');
     }
@@ -184,35 +112,13 @@ export class AdminService {
       parallelism: 1,
     });
 
-    const created = await this.prisma.$transaction(async (tx) => {
-      const user = await tx.user.create({
-        data: {
-          email,
-          passwordHash,
-          name: input.name,
-          phone: input.phone,
-          role: input.role,
-        },
-        select: {
-          id: true,
-          email: true,
-          name: true,
-          role: true,
-          createdAt: true,
-        },
-      });
-
-      if (input.role === 'DRIVER') {
-        await tx.ambulanceDriverProfile.create({
-          data: {
-            userId: user.id,
-            vehicleNumber: input.vehicleNumber || `WB-02-EMS-${Date.now().toString().slice(-4)}`,
-            isOnline: false,
-          },
-        });
-      }
-
-      return user;
+    const created = await this.adminRepo.createPrivilegedUser({
+      email,
+      passwordHash,
+      name: input.name,
+      phone: input.phone,
+      role: input.role,
+      vehicleNumber: input.vehicleNumber,
     });
 
     await this.audit.log({
@@ -234,32 +140,18 @@ export class AdminService {
     ipAddress?: string,
     userAgent?: string,
   ) {
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    const user = await this.adminRepo.findUserById(userId);
     if (!user) {
       throw new NotFoundException('User not found');
     }
 
-    await this.prisma.$transaction(async (tx) => {
-      await tx.user.update({
-        where: { id: userId },
-        data: { isActive: false },
-      });
-      await tx.refreshToken.updateMany({
-        where: { userId, isRevoked: false },
-        data: { isRevoked: true, revokedReason: 'ACCOUNT_REVOKED' },
-      });
-      await this.audit.log(
-        {
-          userId: adminId,
-          action: 'ADMIN_DEACTIVATED_USER',
-          resource: 'USER',
-          resourceId: userId,
-          details: { targetEmail: user.email, targetRole: user.role },
-          ipAddress,
-          userAgent,
-        },
-        tx,
-      );
+    await this.adminRepo.deactivateUserAndRevokeTokens({
+      userId,
+      adminId,
+      targetEmail: user.email,
+      targetRole: user.role,
+      ipAddress,
+      userAgent,
     });
 
     const redisClient = this.redis.getClient();
@@ -267,6 +159,31 @@ export class AdminService {
       await redisClient.set(`user:active:${userId}`, '0', 'EX', 30).catch(() => {});
     }
 
+    await this.searchIndex?.syncDoctorByUserId(userId).catch(() => {});
+
     return { id: userId, isActive: false };
+  }
+
+  async getSearchStatus() {
+    if (!this.searchService) {
+      return { engine: 'unavailable' };
+    }
+    return this.searchService.getStatus();
+  }
+
+  async reindexSearch(adminId: string, ipAddress?: string, userAgent?: string) {
+    if (!this.searchIndex) {
+      return { indexedPostgresCount: 0, indexedElasticsearchCount: 0 };
+    }
+    const result = await this.searchIndex.reindexAll();
+    await this.audit.log({
+      userId: adminId,
+      action: 'ADMIN_SEARCH_REINDEX',
+      resource: 'SEARCH_INDEX',
+      details: result,
+      ipAddress,
+      userAgent,
+    });
+    return result;
   }
 }

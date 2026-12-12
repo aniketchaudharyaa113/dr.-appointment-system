@@ -7,6 +7,7 @@ import { PaymentsModule } from './modules/payments/payments.module';
 import { ConsultationModule } from './modules/consultation/consultation.module';
 import { AmbulanceModule } from './modules/ambulance/ambulance.module';
 import { AiGatewayModule } from './modules/ai-gateway/ai-gateway.module';
+import { SearchModule } from './modules/search/search.module';
 
 @Module({
   imports: [
@@ -18,6 +19,7 @@ import { AiGatewayModule } from './modules/ai-gateway/ai-gateway.module';
     ConsultationModule,
     AmbulanceModule,
     AiGatewayModule,
+    SearchModule,
   ],
 })
 export class AppModule {}

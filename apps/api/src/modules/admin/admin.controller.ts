@@ -3,6 +3,7 @@ import {
   Get,
   Post,
   Param,
+  Query,
   Body,
   UseGuards,
   Req,
@@ -24,6 +25,8 @@ import {
   UuidSchema,
   AdminCreateUserSchema,
   AdminCreateUserInput,
+  AdminPaginationQuerySchema,
+  AdminPaginationQuery,
 } from '@medibook/shared';
 import { DoctorVerificationStatus } from '@prisma/client';
 
@@ -42,15 +45,41 @@ export class AdminController {
   }
 
   @Get('ledgers')
-  @ApiOperation({ summary: 'Get double-entry ledger transactions' })
-  async getLedgerEntries() {
-    return this.adminService.getLedgerEntries();
+  @ApiOperation({ summary: 'Get double-entry ledger transactions with optional pagination' })
+  async getLedgerEntries(
+    @Query(new ZodValidationPipe(AdminPaginationQuerySchema.partial()))
+    query?: Partial<AdminPaginationQuery>,
+  ) {
+    return this.adminService.getLedgerEntries(query);
   }
 
   @Get('audit-logs')
-  @ApiOperation({ summary: 'Get system audit trail logs' })
-  async getAuditLogs() {
-    return this.adminService.getAuditLogs();
+  @ApiOperation({ summary: 'Get system audit trail logs with optional action/resource filters & pagination' })
+  async getAuditLogs(
+    @Query(new ZodValidationPipe(AdminPaginationQuerySchema.partial()))
+    query?: Partial<AdminPaginationQuery>,
+  ) {
+    return this.adminService.getAuditLogs(query);
+  }
+
+  @Get('search/status')
+  @ApiOperation({ summary: 'Inspect Elasticsearch / Lucene & pgvector HNSW index health and metrics' })
+  async getSearchStatus() {
+    return this.adminService.getSearchStatus();
+  }
+
+  @Post('search/reindex')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Rebuild doctor pgvector HNSW + tsvector and Elasticsearch indexes' })
+  async reindexSearch(
+    @CurrentUser() admin: JwtPayload,
+    @Req() req: FastifyRequest,
+  ) {
+    return this.adminService.reindexSearch(
+      admin.sub,
+      req.ip,
+      req.headers['user-agent'],
+    );
   }
 
   @Post('payments/reconcile')
