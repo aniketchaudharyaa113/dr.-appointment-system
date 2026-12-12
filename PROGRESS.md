@@ -75,3 +75,22 @@
   - Replaced sequential `GET` slot-hold checks with batched `RedisService.getSlotHoldsBatch` (`MGET`), added negative-availability caching sentinel (`NEXT_SLOT_NONE_SENTINEL = 'NONE'`) with invalidation on `updateDoctorAvailability`, and escaped `!`, `%`, `_` LIKE wildcards (`ESCAPE '!'`) in `DoctorService.searchDoctors`.
   - Fixed Docker MinIO image pull (`bitnamilegacy/minio:latest`), empty-string optional env handling in `env.schema.ts`, emergency page form `<label htmlFor>` / Leaflet marker accessibility, and exact badge matching in `e2e/patient-flow.spec.ts`.
   - Verified full Testcontainers integration/unit suites (`pnpm -r typecheck && pnpm -r lint && pnpm -r test`), Python AI evals (`7/7 PASSED`), and full-stack Docker Compose Playwright E2E (`5/5 PASSED`).
+
+---
+
+## Hybrid Search (Elasticsearch Lucene + pgvector HNSW), MVC Refactor & Frontend Modernization (`main`)
+- [x] **Search Engine & Vector Indexing Foundations (`c17fb40`)**:
+  - Added 384-d deterministic semantic embedder with medical synonym cluster expansion (`packages/shared/src/search/semantic-embedder.ts`) and Zod search/pagination schemas (`packages/shared/src/schemas/index.ts`), verified in `packages/shared/test/semantic-embedder.spec.ts`.
+  - Added Prisma migration `13_vector_and_search_indexing` creating `doctor_search_documents` with `tsvector` GIN (`idx_doctor_search_docs_tsv`), `pg_trgm` GIN (`idx_doctor_search_docs_trgm`), and `pgvector` HNSW `vector_cosine_ops` (`idx_doctor_search_docs_embedding`).
+  - Added `ElasticsearchClient` (`apps/api/src/modules/search/elasticsearch.client.ts`) targeting Elasticsearch 8.x/Lucene (`multi_match`, fuzzy matching, `<mark>`/`<em>` highlights, specialty aggregations) with fast timeout and graceful local fallback when `ELASTICSEARCH_URL` is unset.
+- [x] **MVC Repositories, Presenters & Search/Admin Routes (`9b8b241`)**:
+  - Extracted dedicated Repository & Presenter layers (`SearchRepository`/`SearchPresenter`, `DoctorRepository`/`DoctorPresenter`, `AdminRepository`/`AdminPresenter`) to decouple Prisma queries and response shaping from business services and controllers.
+  - Added `SearchModule` / `SearchController` exposing `/api/search/doctors` (hybrid `pgvector` HNSW + Lucene RRF ranking + batched Redis `MGET` next-slot enrichment), `/api/search/suggestions`, `/api/search/knowledge` (RAG vector search), and `/api/search/health`.
+  - Added `/api/admin/search/status`, `/api/admin/search/reindex`, paginated/filtered `/api/admin/ledgers` & `/api/admin/audit-logs`, automatic index sync hooks on doctor verification/profile updates/deactivation, and `pgvector` readiness checks in `/api/health/ready`.
+- [x] **Clinical Summary Endpoint, Vector Seeding & Real-Infra Suites (`4e11e83`)**:
+  - Hydrated `doctor_search_documents` HNSW embeddings in `apps/api/prisma/seed.ts`.
+  - Added `GET /api/patients/:id/clinical-summary` (`PatientClinicalController`, `@Roles('DOCTOR', 'ADMIN')`) enforcing active/completed care relationship checks and stripping patient emails.
+  - Added real Testcontainers Postgres (`pgvector/pgvector:pg16`) + Redis + in-process Elasticsearch Lucene HTTP server tests in `apps/api/test/search-vector.spec.ts` and `apps/api/test/mvc-clinical-admin.spec.ts`.
+- [x] **Frontend UI/UX & Accessibility Upgrades (`450c193`)**:
+  - Added native `<dialog>` `SearchCommandDialog` (`⌘K` shortcut) in `Navbar` (`apps/web/src/components/search-command-dialog.tsx`), `aria-current` nav state, and accessible notification popover controls.
+  - Upgraded `/doctors` with hybrid search (`RELEVANCE` sort, facet counts, safe React highlight rendering, `/api/search/knowledge` fallback), `/doctors/[id]` with priority waitlist enrollment & clean form labels, `/appointments` with native `<dialog>` cancel/review modals, `/admin` with Search & Vector DB management tab, and `/passport` with `pgvector` Clinical Protocol & Policy lookup.
