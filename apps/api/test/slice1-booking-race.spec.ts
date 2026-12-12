@@ -296,8 +296,14 @@ describe('Slice 1: Real Postgres & Redis Booking, Holds, Concurrency & IST Timez
     const patientA = await seedPatient(ctx.prisma, 'multi-doc-a@test.com');
     const patientB = await seedPatient(ctx.prisma, 'multi-doc-b@test.com');
 
-    const slotsA = await slotService.getDoctorSlotsForDate(doctorA.id, '2026-12-02');
-    const slotsB = await slotService.getDoctorSlotsForDate(doctorB.id, '2026-12-02');
+    const futureDateStr = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toLocaleDateString(
+      'en-CA',
+      { timeZone: 'Asia/Kolkata' },
+    );
+    const compactDate = futureDateStr.replace(/-/g, '');
+
+    const slotsA = await slotService.getDoctorSlotsForDate(doctorA.id, futureDateStr);
+    const slotsB = await slotService.getDoctorSlotsForDate(doctorB.id, futureDateStr);
 
     const holdA = await bookingService.holdSlot(doctorA.id, slotsA[0].slotTime, patientA.id);
     const apptA = await bookingService.bookAppointment(
@@ -315,8 +321,8 @@ describe('Slice 1: Real Postgres & Redis Booking, Holds, Concurrency & IST Timez
       holdB.holdToken,
     );
 
-    expect(apptA.bookingRef).toBe('MB-20261202-001');
-    expect(apptB.bookingRef).toBe('MB-20261202-002');
+    expect(apptA.bookingRef).toBe(`MB-${compactDate}-001`);
+    expect(apptB.bookingRef).toBe(`MB-${compactDate}-002`);
     expect(apptA.bookingRef).not.toBe(apptB.bookingRef);
   });
 });
