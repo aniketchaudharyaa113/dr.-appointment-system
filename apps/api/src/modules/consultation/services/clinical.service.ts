@@ -360,4 +360,47 @@ export class ClinicalService {
       })),
     };
   }
+
+  /**
+   * Allows a treating doctor (with an active/completed appointment) or admin
+   * to view a patient's clinical summary without exposing patient email.
+   */
+  async getAuthorizedPatientSummary(
+    patientId: string,
+    requesterId: string,
+    requesterRole: string,
+  ) {
+    if (requesterRole !== 'ADMIN') {
+      if (requesterRole !== 'DOCTOR') {
+        throw new ForbiddenException('Only treating doctors or administrators can access patient summaries');
+      }
+      const treatingAppt = await this.prisma.appointment.findFirst({
+        where: {
+          patientId,
+          doctor: { userId: requesterId },
+          status: { in: ['CONFIRMED', 'IN_PROGRESS', 'COMPLETED'] },
+        },
+        select: { id: true },
+      });
+      if (!treatingAppt) {
+        throw new ForbiddenException('No active or completed care relationship with this patient');
+      }
+    }
+
+    const passport = await this.getHealthPassport(patientId);
+    if (!passport.patient) {
+      throw new NotFoundException('Patient not found');
+    }
+
+    return {
+      patient: {
+        id: passport.patient.id,
+        name: passport.patient.name,
+      },
+      latestVitals: passport.latestVitals,
+      vitalsHistory: passport.vitalsHistory,
+      labOrders: passport.labOrders,
+      prescriptions: passport.prescriptions,
+    };
+  }
 }

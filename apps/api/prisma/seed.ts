@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import * as argon2 from 'argon2';
+import { computeSemanticEmbedding, formatPgVectorLiteral } from '@medibook/shared';
 
 const prisma = new PrismaClient();
 
@@ -249,6 +250,39 @@ async function main() {
     }
   }
   console.log('✓ Symptoms mapped to specialties seeded');
+
+  // 6. Populate pgvector doctor_search_documents index
+  const verifiedDoctors = await prisma.doctor.findMany({
+    where: { isVerified: true, user: { isActive: true } },
+    include: { user: { select: { name: true } } },
+  });
+  for (const doc of verifiedDoctors) {
+    const specSymptoms = symptoms
+      .filter((s) => s.specialty.toLowerCase() === doc.specialty.toLowerCase())
+      .map((s) => s.symptom)
+      .join(', ');
+    const searchText = [
+      doc.user.name,
+      doc.specialty,
+      doc.qualifications || '',
+      doc.clinicName || '',
+      doc.clinicAddress || '',
+      specSymptoms,
+    ]
+      .filter(Boolean)
+      .join(' | ');
+    const vecLiteral = formatPgVectorLiteral(computeSemanticEmbedding(searchText));
+    await prisma.$executeRaw`
+      INSERT INTO doctor_search_documents (doctor_id, specialty, search_text, embedding, indexed_at)
+      VALUES (${doc.id}::uuid, ${doc.specialty}, ${searchText}, ${vecLiteral}::vector, NOW())
+      ON CONFLICT (doctor_id) DO UPDATE SET
+        specialty = EXCLUDED.specialty,
+        search_text = EXCLUDED.search_text,
+        embedding = EXCLUDED.embedding,
+        indexed_at = NOW();
+    `;
+  }
+  console.log(`✓ Indexed ${verifiedDoctors.length} verified doctors into pgvector HNSW`);
 
   console.log('✅ Seeding completed successfully!');
 }
