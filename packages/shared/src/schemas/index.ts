@@ -379,3 +379,41 @@ export const MyAppointmentsQuerySchema = z.object({
   mode: z.enum(['VIDEO', 'IN_CLINIC', 'CHAT']).optional(),
 });
 export type MyAppointmentsQuery = z.infer<typeof MyAppointmentsQuerySchema>;
+
+export const UnifiedDoctorSearchQuerySchema = z.object({
+  q: z.string().max(200).optional(),
+  symptom: z.string().max(200).optional(),
+  specialty: z.string().max(100).optional(),
+  maxFeePaise: z.coerce.number().int().nonnegative().optional(),
+  minRating: z.coerce.number().min(0).max(5).optional(),
+  userLat: z.coerce.number().min(-90).max(90).optional(),
+  userLng: z.coerce.number().min(-180).max(180).optional(),
+  maxDistanceKm: z.coerce.number().positive().optional(),
+  sortBy: z
+    .enum(['RELEVANCE', 'FEE_ASC', 'RATING_DESC', 'DISTANCE_ASC', 'EXPERIENCE_DESC'])
+    .optional(),
+  page: z.coerce.number().int().positive().default(1),
+  limit: z.coerce.number().int().positive().max(50).default(12),
+});
+export type UnifiedDoctorSearchQuery = z.infer<typeof UnifiedDoctorSearchQuerySchema>;
+
+export const SearchSuggestionsQuerySchema = z.object({
+  q: z.string().min(1).max(100),
+  limit: z.coerce.number().int().min(1).max(15).default(8),
+});
+export type SearchSuggestionsQuery = z.infer<typeof SearchSuggestionsQuerySchema>;
+
+export const KnowledgeSearchQuerySchema = z.object({
+  q: z.string().min(2).max(200),
+  limit: z.coerce.number().int().min(1).max(10).default(4),
+});
+export type KnowledgeSearchQuery = z.infer<typeof KnowledgeSearchQuerySchema>;
+
+export const AdminPaginationQuerySchema = z.object({
+  page: z.coerce.number().int().positive().default(1),
+  limit: z.coerce.number().int().positive().max(100).default(25),
+  action: z.string().max(100).optional(),
+  resource: z.string().max(100).optional(),
+});
+export type AdminPaginationQuery = z.infer<typeof AdminPaginationQuerySchema>;
+

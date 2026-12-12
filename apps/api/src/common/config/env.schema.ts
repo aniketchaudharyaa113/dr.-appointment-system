@@ -70,6 +70,12 @@ export const EnvSchema = z
     // AI Service
     AI_SERVICE_URL: z.string().default('http://localhost:8000'),
     AI_INTERNAL_TOKEN: z.string().optional(),
+    // Search & Indexing Engine (Elasticsearch / Lucene — optional, falls back to pgvector + tsvector hybrid)
+    ELASTICSEARCH_URL: z.preprocess(
+      (val) => (typeof val === 'string' && val.trim() === '' ? undefined : val),
+      z.string().url().optional(),
+    ),
+    ELASTICSEARCH_INDEX_PREFIX: z.string().default('curabridge'),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === 'production') {

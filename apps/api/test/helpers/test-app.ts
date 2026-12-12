@@ -47,6 +47,7 @@ export async function resetDatabaseAndRedis(
       payments,
       reviews,
       waitlists,
+      doctor_search_documents,
       appointments,
       doctor_daily_counters,
       doctor_leaves,
