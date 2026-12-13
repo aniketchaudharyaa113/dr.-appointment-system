@@ -11,15 +11,37 @@ function randomHex24(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+const RELEASE_HOLD_IF_MATCHES_LUA = `
+  if redis.call("get", KEYS[1]) == ARGV[1] then
+    return redis.call("del", KEYS[1])
+  else
+    return 0
+  end
+`;
+
+async function releaseHoldIfMatches(
+  redisClient: any,
+  holdKey: string,
+  expectedValue: string,
+): Promise<void> {
+  if (!redisClient || !expectedValue) return;
+  try {
+    await redisClient.eval(RELEASE_HOLD_IF_MATCHES_LUA, 1, holdKey, expectedValue);
+  } catch {
+    // Best-effort compensation cleanup when transaction aborts
+  }
+}
+
 /**
  * Shared waitlist offer algorithm used by both API and WorkerEngine.
  *
  * Guarantees:
  * - Resolves clinic calendar date in configured CLINIC_TIMEZONE (not UTC slice).
  * - Verifies doctor is verified & active and not on leave for that date.
- * - Verifies the slot has no active HELD/PENDING_PAYMENT/CONFIRMED/IN_PROGRESS booking in DB.
+ * - Verifies the slot has no active booking in DB (ACTIVE_SLOT_STATUSES).
  * - Uses FOR UPDATE SKIP LOCKED matching (slot_time = slotTimeIso OR slot_time IS NULL).
- * - Acquires standard Redis hold:{doctorId}:{slotTimeIso} lease BEFORE marking OFFERED.
+ * - Acquires Redis hold:{doctorId}:{slotTimeIso} with token-safe compare-and-delete compensation
+ *   so any DB/tx rollback never leaks an orphan Redis hold key.
  */
 export async function offerCancelledSlotToNextShared(
   prisma: any,
@@ -47,92 +69,106 @@ export async function offerCancelledSlotToNextShared(
   const holdKey = buildSlotHoldKey(doctorId, normalizedSlotIso);
   const claimExpiresAt = new Date(now.getTime() + holdTtlSeconds * 1000);
   const holdToken = randomHex24();
+  let acquiredHoldValue: string | null = null;
 
-  return prisma.$transaction(async (tx: any) => {
-    const doctor = await tx.doctor.findUnique({
-      where: { id: doctorId },
-      include: { user: { select: { isActive: true } } },
-    });
-    if (!doctor || !doctor.isVerified || !doctor.user?.isActive) {
-      return null;
-    }
+  try {
+    const offered = await prisma.$transaction(async (tx: any) => {
+      const doctor = await tx.doctor.findUnique({
+        where: { id: doctorId },
+        include: { user: { select: { isActive: true } } },
+      });
+      if (!doctor || !doctor.isVerified || !doctor.user?.isActive) {
+        return null;
+      }
 
-    const onLeave = await tx.doctorLeave.findFirst({
-      where: {
-        doctorId,
-        startDate: { lte: dateOnly },
-        endDate: { gte: dateOnly },
-      },
-    });
-    if (onLeave) {
-      return null;
-    }
-
-    // Re-check DB to ensure slot wasn't already rebooked
-    const activeAppt = await tx.appointment.findFirst({
-      where: {
-        doctorId,
-        slotTime: slotDateObj,
-        status: { in: [...ACTIVE_SLOT_STATUSES] },
-      },
-      select: { id: true },
-    });
-    if (activeAppt) {
-      return null;
-    }
-
-    // Atomically lock next eligible WAITING entry, respecting requested slotTime if specified
-    const lockedRows = (await tx.$queryRaw`
-      SELECT id, patient_id
-      FROM waitlists
-      WHERE doctor_id = ${doctorId}::uuid
-        AND slot_date = ${dateOnly}::date
-        AND status = 'WAITING'
-        AND (slot_time = ${normalizedSlotIso} OR slot_time = ${slotTimeIso} OR slot_time IS NULL)
-      ORDER BY created_at ASC
-      LIMIT 1
-      FOR UPDATE SKIP LOCKED
-    `) as Array<{ id: string; patient_id: string }>;
-
-    const nextInLine = lockedRows[0];
-    if (!nextInLine) {
-      return null;
-    }
-
-    const holdValue = `${holdToken}:${nextInLine.patient_id}`;
-    const holdRes = await redisClient.set(holdKey, holdValue, 'EX', holdTtlSeconds, 'NX');
-    if (holdRes !== 'OK') {
-      return null;
-    }
-
-    const updated = await tx.waitlist.update({
-      where: { id: nextInLine.id },
-      data: {
-        status: 'OFFERED',
-        offeredAt: now,
-        claimExpiresAt,
-        holdToken,
-        slotTime: normalizedSlotIso,
-      },
-    });
-
-    await tx.outboxEvent.create({
-      data: {
-        aggregateType: 'WAITLIST',
-        aggregateId: nextInLine.id,
-        eventType: 'WaitlistSlotOffered',
-        payload: {
-          waitlistId: nextInLine.id,
-          patientId: nextInLine.patient_id,
+      const onLeave = await tx.doctorLeave.findFirst({
+        where: {
           doctorId,
-          slotTime: normalizedSlotIso,
-          claimExpiresAt: claimExpiresAt.toISOString(),
+          startDate: { lte: dateOnly },
+          endDate: { gte: dateOnly },
         },
-      },
+      });
+      if (onLeave) {
+        return null;
+      }
+
+      // Re-check DB to ensure slot wasn't already rebooked
+      const activeAppt = await tx.appointment.findFirst({
+        where: {
+          doctorId,
+          slotTime: slotDateObj,
+          status: { in: [...ACTIVE_SLOT_STATUSES] },
+        },
+        select: { id: true },
+      });
+      if (activeAppt) {
+        return null;
+      }
+
+      // Atomically lock next eligible WAITING entry, respecting requested slotTime if specified
+      const lockedRows = (await tx.$queryRaw`
+        SELECT id, patient_id
+        FROM waitlists
+        WHERE doctor_id = ${doctorId}::uuid
+          AND slot_date = ${dateOnly}::date
+          AND status = 'WAITING'
+          AND (slot_time = ${normalizedSlotIso} OR slot_time = ${slotTimeIso} OR slot_time IS NULL)
+        ORDER BY created_at ASC
+        LIMIT 1
+        FOR UPDATE SKIP LOCKED
+      `) as Array<{ id: string; patient_id: string }>;
+
+      const nextInLine = lockedRows[0];
+      if (!nextInLine) {
+        return null;
+      }
+
+      const holdValue = `${holdToken}:${nextInLine.patient_id}`;
+      const holdRes = await redisClient.set(holdKey, holdValue, 'EX', holdTtlSeconds, 'NX');
+      if (holdRes !== 'OK') {
+        return null;
+      }
+      acquiredHoldValue = holdValue;
+
+      const updated = await tx.waitlist.update({
+        where: { id: nextInLine.id },
+        data: {
+          status: 'OFFERED',
+          offeredAt: now,
+          claimExpiresAt,
+          holdToken,
+          slotTime: normalizedSlotIso,
+        },
+      });
+
+      await tx.outboxEvent.create({
+        data: {
+          aggregateType: 'WAITLIST',
+          aggregateId: nextInLine.id,
+          eventType: 'WaitlistSlotOffered',
+          payload: {
+            waitlistId: nextInLine.id,
+            patientId: nextInLine.patient_id,
+            doctorId,
+            slotTime: normalizedSlotIso,
+            claimExpiresAt: claimExpiresAt.toISOString(),
+          },
+        },
+      });
+
+      return updated;
     });
 
-    return updated;
-  });
+    if (!offered && acquiredHoldValue) {
+      await releaseHoldIfMatches(redisClient, holdKey, acquiredHoldValue);
+    }
+    return offered;
+  } catch (err) {
+    if (acquiredHoldValue) {
+      await releaseHoldIfMatches(redisClient, holdKey, acquiredHoldValue);
+    }
+    throw err;
+  }
 }
 
 /**
@@ -164,14 +200,7 @@ export async function expireWaitlistOffersShared(
     if (offer.hold_token && offer.slot_time && redisClient) {
       const holdKey = buildSlotHoldKey(offer.doctor_id, offer.slot_time);
       const expected = `${offer.hold_token}:${offer.patient_id}`;
-      const releaseScript = `
-        if redis.call("get", KEYS[1]) == ARGV[1] then
-          return redis.call("del", KEYS[1])
-        else
-          return 0
-        end
-      `;
-      await redisClient.eval(releaseScript, 1, holdKey, expected);
+      await releaseHoldIfMatches(redisClient, holdKey, expected);
       await offerCancelledSlotToNextShared(
         prisma,
         redisClient,

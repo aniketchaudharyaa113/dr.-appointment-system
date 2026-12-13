@@ -10,6 +10,7 @@ import { BookingService } from '../src/modules/scheduling/services/booking.servi
 import { WaitlistService } from '../src/modules/scheduling/services/waitlist.service';
 import { istWallClockToUtcDate, getIstDateString } from '../src/common/utils/ist-time';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { offerCancelledSlotToNextShared } from '@medibook/shared';
 
 describe('P1-4: Waitlist Lifecycle, Atomic Claim & Cascading Offers', () => {
   let ctx: TestContext;
@@ -151,5 +152,63 @@ describe('P1-4: Waitlist Lifecycle, Atomic Claim & Cascading Offers', () => {
     });
     expect(refreshedWaitC?.status).toBe('OFFERED');
     expect(refreshedWaitC?.holdToken).toBeDefined();
+  });
+
+  it('P1-5: compensates and deletes Redis hold key if DB transaction throws after SET NX', async () => {
+    const { doctor } = await seedVerifiedDoctor(ctx.prisma);
+    const patient = await seedPatient(ctx.prisma, 'p15-waiter');
+
+    const futureDate = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000);
+    const futureDateStr = getIstDateString(futureDate);
+    const futureSlotIso = istWallClockToUtcDate(futureDateStr, '17:00').toISOString();
+
+    await ctx.prisma.waitlist.create({
+      data: {
+        doctorId: doctor.id,
+        patientId: patient.id,
+        slotDate: new Date(`${futureDateStr}T00:00:00.000Z`),
+        slotTime: futureSlotIso,
+        status: 'WAITING',
+      },
+    });
+
+    // Wrap $transaction so outboxEvent.create throws AFTER redis.set NX succeeds
+    let seenHoldKeyDuringTx: string | null = null;
+    const failingPrismaProxy = {
+      $transaction: async (cb: (tx: any) => Promise<any>) => {
+        return ctx.prisma.$transaction(async (tx) => {
+          const wrappedTx = new Proxy(tx, {
+            get(target, prop) {
+              if (prop === 'outboxEvent') {
+                return {
+                  create: async () => {
+                    seenHoldKeyDuringTx = await ctx.redisClient.get(
+                      `hold:${doctor.id}:${futureSlotIso}`,
+                    );
+                    throw new Error('Forced DB failure after Redis SET NX');
+                  },
+                };
+              }
+              const value = Reflect.get(target, prop, target);
+              return typeof value === 'function' ? value.bind(target) : value;
+            },
+          });
+          return cb(wrappedTx);
+        });
+      },
+    };
+
+    await expect(
+      offerCancelledSlotToNextShared(
+        failingPrismaProxy,
+        ctx.redisClient,
+        doctor.id,
+        futureSlotIso,
+      ),
+    ).rejects.toThrow('Forced DB failure after Redis SET NX');
+
+    // Hold key WAS acquired during tx, then compensated & deleted on rollback
+    expect(seenHoldKeyDuringTx).toContain(patient.id);
+    expect(await ctx.redisClient.get(`hold:${doctor.id}:${futureSlotIso}`)).toBeNull();
   });
 });
