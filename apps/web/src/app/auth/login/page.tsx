@@ -7,6 +7,7 @@ import { useAuth, type AuthUser } from '@/lib/auth-context';
 import { useI18n } from '@/lib/i18n';
 import { fetchApi } from '@/lib/api';
 import { sanitizeRedirect } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
 import { Activity, Lock, AlertCircle, CheckCircle2, Mail } from 'lucide-react';
 
 const DemoLoginPanel =
@@ -81,7 +82,7 @@ function LoginContent() {
   const roleLandingMap: Record<AuthUser['role'], string> = {
     DOCTOR: '/doctor/dashboard',
     ADMIN: '/admin',
-    DRIVER: '/emergency',
+    DRIVER: '/driver',
     PATIENT: '/doctors',
   };
 
@@ -286,6 +287,7 @@ function LoginContent() {
 
         {errorMsg && (
           <div
+            id="auth-form-error"
             role="alert"
             className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 text-xs sm:text-sm font-medium space-y-2"
           >
@@ -445,7 +447,7 @@ function LoginContent() {
                 setMode('login');
                 setErrorMsg(null);
               }}
-              className={`flex-1 py-2 rounded-lg transition-all ${mode === 'login' ? 'bg-white dark:bg-slate-900 text-teal-600 dark:text-teal-400 shadow-sm' : 'text-slate-500'}`}
+              className={`min-h-[44px] flex-1 py-2 rounded-lg transition-all ${mode === 'login' ? 'bg-white dark:bg-slate-900 text-[#14533C] dark:text-emerald-400 shadow-sm' : 'text-slate-600 dark:text-slate-400'}`}
             >
               Sign In
             </button>
@@ -455,7 +457,7 @@ function LoginContent() {
                 setMode('register');
                 setErrorMsg(null);
               }}
-              className={`flex-1 py-2 rounded-lg transition-all ${mode === 'register' ? 'bg-white dark:bg-slate-900 text-teal-600 dark:text-teal-400 shadow-sm' : 'text-slate-500'}`}
+              className={`min-h-[44px] flex-1 py-2 rounded-lg transition-all ${mode === 'register' ? 'bg-white dark:bg-slate-900 text-[#14533C] dark:text-emerald-400 shadow-sm' : 'text-slate-600 dark:text-slate-400'}`}
             >
               Register
             </button>
@@ -474,9 +476,9 @@ function LoginContent() {
                       setRegisterRole('PATIENT');
                       setErrorMsg(null);
                     }}
-                    className={`py-2.5 rounded-xl text-xs font-bold border transition-colors ${
+                    className={`min-h-[44px] py-2.5 rounded-xl text-xs font-bold border transition-colors ${
                       registerRole === 'PATIENT'
-                        ? 'border-teal-600 bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300'
+                        ? 'border-[#14533C] bg-emerald-50 dark:bg-emerald-950/60 text-[#14533C] dark:text-emerald-300'
                         : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
                     }`}
                   >
@@ -488,9 +490,9 @@ function LoginContent() {
                       setRegisterRole('DOCTOR');
                       setErrorMsg(null);
                     }}
-                    className={`py-2.5 rounded-xl text-xs font-bold border transition-colors ${
+                    className={`min-h-[44px] py-2.5 rounded-xl text-xs font-bold border transition-colors ${
                       registerRole === 'DOCTOR'
-                        ? 'border-teal-600 bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300'
+                        ? 'border-[#14533C] bg-emerald-50 dark:bg-emerald-950/60 text-[#14533C] dark:text-emerald-300'
                         : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
                     }`}
                   >
@@ -510,8 +512,9 @@ function LoginContent() {
                   minLength={2}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
+                  aria-describedby={errorMsg ? 'auth-form-error' : undefined}
                   placeholder={registerRole === 'DOCTOR' ? 'e.g. Dr. Sneha Mukherjee' : 'e.g. Aarav Chatterjee'}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                  className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#198754]"
                 />
               </div>
 
@@ -526,7 +529,7 @@ function LoginContent() {
                         id="auth-specialty"
                         value={specialty}
                         onChange={(e) => setSpecialty(e.target.value)}
-                        className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        className="w-full px-3 py-2.5 min-h-[44px] rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#198754]"
                       >
                         <option value="General Medicine">General Medicine</option>
                         <option value="Cardiology">Cardiology</option>
@@ -549,7 +552,7 @@ function LoginContent() {
                         value={licenseNumber}
                         onChange={(e) => setLicenseNumber(e.target.value)}
                         placeholder="e.g. WBMC/58291"
-                        className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        className="w-full px-3 py-2.5 min-h-[44px] rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#198754]"
                       />
                     </div>
                   </div>
@@ -565,7 +568,7 @@ function LoginContent() {
                         min={0}
                         value={experienceYears}
                         onChange={(e) => setExperienceYears(Number(e.target.value))}
-                        className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        className="w-full px-3 py-2.5 min-h-[44px] rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#198754]"
                       />
                     </div>
                     <div>
@@ -579,7 +582,7 @@ function LoginContent() {
                         step={50}
                         value={consultationFee}
                         onChange={(e) => setConsultationFee(Number(e.target.value))}
-                        className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        className="w-full px-3 py-2.5 min-h-[44px] rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#198754]"
                       />
                     </div>
                   </div>
@@ -599,7 +602,8 @@ function LoginContent() {
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+              aria-describedby={errorMsg ? 'auth-form-error' : undefined}
+              className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#198754]"
             />
           </div>
 
@@ -615,10 +619,11 @@ function LoginContent() {
               autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+              aria-describedby={errorMsg ? 'auth-form-error' : undefined}
+              className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#198754]"
             />
             {mode === 'register' && (
-              <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+              <p className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-400">
                 At least 8 characters, including 1 letter and 1 number (e.g. ClinicPass1).
               </p>
             )}
@@ -639,14 +644,16 @@ function LoginContent() {
             )}
           </div>
 
-          <button
+          <Button
             type="submit"
-            disabled={loading}
-            className="w-full py-3.5 px-4 rounded-full bg-[#14533C] hover:bg-[#0F3F2D] dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-sm shadow-md transition-colors flex items-center justify-center gap-2"
+            variant="primary"
+            size="lg"
+            loading={loading}
+            className="w-full rounded-full"
           >
             <Lock className="w-4 h-4" aria-hidden="true" />
             <span>{loading ? 'Authenticating...' : mode === 'login' ? 'Sign In' : 'Create Account'}</span>
-          </button>
+          </Button>
         </form>
         )}
       </div>

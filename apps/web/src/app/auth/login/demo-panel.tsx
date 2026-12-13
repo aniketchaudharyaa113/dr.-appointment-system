@@ -39,7 +39,7 @@ const DEMO_ACCOUNTS: DemoAccount[] = [
     email: 'driver@medibook.test',
     label: 'Ambulance Driver (Vikram Singh)',
     icon: Ambulance,
-    targetUrl: '/emergency',
+    targetUrl: '/driver',
   },
 ];
 
@@ -54,8 +54,8 @@ interface DemoLoginPanelProps {
  */
 export default function DemoLoginPanel({ loading, onSelectDemo }: DemoLoginPanelProps) {
   return (
-    <div className="p-4 rounded-2xl bg-teal-50/80 dark:bg-teal-950/40 border border-teal-200/80 dark:border-teal-900/60 space-y-2.5">
-      <div className="text-xs font-bold text-teal-800 dark:text-teal-200">
+    <div className="p-4 rounded-2xl bg-emerald-50/80 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-900/60 space-y-2.5">
+      <div className="text-xs font-bold text-[#14533C] dark:text-emerald-200">
         1-Click Seeded Account Sign-In:
       </div>
       <div className="grid grid-cols-1 gap-2">
@@ -67,10 +67,10 @@ export default function DemoLoginPanel({ loading, onSelectDemo }: DemoLoginPanel
               type="button"
               disabled={loading}
               onClick={() => onSelectDemo(acc.email, 'Password123!', acc.targetUrl)}
-              className="w-full flex items-center justify-between p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-teal-100 dark:border-teal-900 hover:border-teal-400 disabled:opacity-50 text-xs font-semibold text-slate-800 dark:text-slate-200 transition-colors shadow-sm"
+              className="w-full min-h-[44px] flex items-center justify-between p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-[#e3ece7] dark:border-emerald-900 hover:border-[#14533C] disabled:opacity-50 text-xs font-semibold text-[#132238] dark:text-slate-200 transition-colors shadow-sm"
             >
               <div className="flex items-center gap-2.5">
-                <Icon className="w-4 h-4 text-teal-600" aria-hidden="true" />
+                <Icon className="w-4 h-4 text-[#14533C] dark:text-emerald-400" aria-hidden="true" />
                 <span>{acc.label}</span>
               </div>
               <ArrowRight className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
