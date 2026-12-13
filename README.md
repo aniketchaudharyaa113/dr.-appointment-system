@@ -98,17 +98,17 @@ Engineered with **NestJS + Fastify**, **Next.js 15 App Router**, **Prisma ORM**,
 ```
 .
 ├── apps/
-│   ├── api/                   # NestJS 10 + Fastify modular monolith
-│   │   ├── prisma/            # Schema, migrations (0_init to 4_patient_vitals), seed data
-│   │   ├── src/modules/       # Auth, Scheduling, Payments, Consultation, Ambulance, Admin
-│   │   └── test/              # Real Testcontainers specs (Postgres + Redis + MinIO + LiveKit)
+│   ├── api/                   # NestJS 11 + Fastify modular monolith
+│   │   ├── prisma/            # Schema, migrations (0_init to 15_ambulance_driver_active_index), seed.ts
+│   │   ├── src/modules/       # Auth, Scheduling, Payments, Consultation, Ambulance, Search, Admin
+│   │   └── test/              # Real Testcontainers specs (Postgres + Redis + MinIO)
 │   ├── web/                   # Next.js 15 (App Router, React 19, Tailwind CSS 3)
-│   │   ├── src/app/           # Routes: /doctors, /checkout, /consultation, /emergency, /passport
-│   │   ├── src/components/    # Responsive navbar, Toast provider, Role guard, ClientTime
-│   │   └── test/              # Vitest & Node test runner test suites
+│   │   ├── src/app/           # Routes: /, /doctors, /checkout, /appointments, /consultation, /driver, /emergency, /passport, /doctor/dashboard, /admin
+│   │   ├── src/components/    # Navbar, RoleGuard, Toast provider, UI design system primitives
+│   │   └── test/              # Node test runner unit suites
 │   └── worker/                # BullMQ Transactional Outbox Worker
 │       ├── src/               # Outbox relay (SKIP LOCKED), Mailer, Reminder engine, DLQ
-│       └── test/              # Real Testcontainers worker integration tests
+│       └── test/              # Real Testcontainers worker & refund provider tests
 ├── packages/
 │   └── shared/                # Zod schemas, constants, DTO contracts shared by API & Web
 ├── services/
@@ -132,7 +132,7 @@ Engineered with **NestJS + Fastify**, **Next.js 15 App Router**, **Prisma ORM**,
 
 | Component | Technology | Description |
 |---|---|---|
-| **API Framework** | NestJS 10 + Fastify | High-throughput asynchronous HTTP engine with raw-body capture |
+| **API Framework** | NestJS 11 + Fastify | High-throughput asynchronous HTTP engine with raw-body capture |
 | **Frontend Framework** | Next.js 15 + React 19 | App Router, Server/Client components, zero hydration mismatch |
 | **Styling & Icons** | Tailwind CSS 3 + Lucide | Clinical design system, WCAG AA touch targets (≥44px), dark mode |
 | **State & Data Fetching**| TanStack Query 5 | Single-flight request deduplication, cache invalidation |
@@ -156,18 +156,19 @@ docker compose up --build -d
 ```
 
 ### Service Access Points:
-- **Web Application**: [http://localhost](http://localhost) (or [http://localhost:3000](http://localhost:3000))
+- **Web Application (via Nginx — supported public API/WS entrypoint)**: [http://localhost](http://localhost)
+- **Web Container (direct SSR/proxy via `API_INTERNAL_ORIGIN`)**: [http://localhost:3000](http://localhost:3000)
 - **API Health Check**: [http://localhost/api/health/ready](http://localhost/api/health/ready)
 - **Mailpit Email Inspector**: [http://localhost:8025](http://localhost:8025)
 - **MinIO Object Console**: [http://localhost:9001](http://localhost:9001)
 
-### Pre-Seeded Accounts:
+### Pre-Seeded Accounts (`apps/api/prisma/seed.ts`):
 | Role | Email | Password | Access Details |
 |---|---|---|---|
-| **Patient** | `patient@medibook.com` | `patient123` | Appointment booking, live video, health passport |
-| **Doctor** | `ananya.roy@medibook.com` | `doctor123` | Clinical dashboard, prescriptions, leave schedule |
-| **Admin** | `admin@medibook.com` | `admin123` | Doctor verification, payment reconciliation, audit logs |
-| **Ambulance Driver**| `driver.somnath@medibook.com` | `driver123` | Mobile dispatch acceptance, live GPS streaming |
+| **Patient** | `patient@medibook.test` | `Password123!` | Appointment booking, live video, health passport |
+| **Doctor** | `doctor@medibook.test` | `Password123!` | Clinical dashboard, prescriptions, leave schedule |
+| **Admin** | `admin@medibook.test` | `Password123!` | Doctor verification, payment reconciliation, audit logs |
+| **Ambulance Driver**| `driver@medibook.test` | `Password123!` | Driver console (`/driver`), dispatch acceptance, live GPS telemetry |
 
 ---
 
@@ -175,7 +176,7 @@ docker compose up --build -d
 
 ### Prerequisites
 - **Node.js**: v22+
-- **pnpm**: v12+
+- **pnpm**: v10+ / Corepack
 - **Python**: 3.12+ (for AI service)
 - **Docker**: For running local Postgres (pgvector) and Redis
 
@@ -185,31 +186,29 @@ pnpm install
 ```
 
 ### 2. Configure Environment Files
-Copy the example environment configurations:
+Copy the root environment configuration:
 ```bash
 cp .env.example .env
-cp apps/api/.env.example apps/api/.env
-cp apps/web/.env.example apps/web/.env
 ```
 
-### 3. Generate Prisma Client & Run Migrations
+### 3. Generate Prisma Client, Run Migrations & Seed
 ```bash
+pnpm --filter @medibook/shared build
 pnpm --filter @medibook/api exec prisma generate
 pnpm --filter @medibook/api exec prisma migrate deploy
-pnpm --filter @medibook/api run seed
-pnpm --filter @medibook/shared build
+pnpm --filter @medibook/api exec tsx prisma/seed.ts
 ```
 
 ### 4. Start Services in Development
 ```bash
 # Terminal 1: API Backend (NestJS + Fastify)
-pnpm --filter @medibook/api dev
+pnpm --filter @medibook/api start:dev
 
 # Terminal 2: Web Application (Next.js 15)
 pnpm --filter @medibook/web dev
 
 # Terminal 3: Background Worker (BullMQ)
-pnpm --filter @medibook/worker dev
+pnpm --filter @medibook/worker start:dev
 
 # Terminal 4: Python AI Service
 cd services/ai && uvicorn main:app --reload --port 8000
@@ -222,9 +221,9 @@ cd services/ai && uvicorn main:app --reload --port 8000
 1. **Zero Double-Booking Guarantee**:
    Enforced at the PostgreSQL storage engine level via a partial unique index:
    ```sql
-   CREATE UNIQUE INDEX idx_appointments_active_slot
+   CREATE UNIQUE INDEX idx_appointments_doctor_slot_active
    ON appointments (doctor_id, slot_time)
-   WHERE status IN ('PENDING_PAYMENT', 'CONFIRMED', 'HELD');
+   WHERE status IN ('PENDING_PAYMENT', 'CONFIRMED', 'IN_PROGRESS');
    ```
 2. **Double-Entry Financial Integrity**:
    Every payment mutation creates balanced zero-sum journal entries in the `ledgers` table. Reconciliations and refunds reverse the exact debits and credits inside a single ACID transaction.

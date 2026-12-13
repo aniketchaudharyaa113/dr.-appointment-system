@@ -13,9 +13,9 @@ This document provides a comprehensive security review of the rebuilt MediBook t
   - Scoped data access: Database queries filter by `user.id` or verified `appointment.patient_id` / `appointment.doctor_id`.
   - Room isolation in WebSockets (`ConsultationGateway` and `AmbulanceGateway`): users are verified against the specific appointment or emergency request before being allowed to join room `consult:<id>` or `ambulance:<id>`.
 - **Proof Tests:**
-  - `apps/api/test/rbac.spec.ts` (verifies access matrix across all 4 roles)
-  - `apps/api/test/ambulance-socket-isolation.spec.ts` (verifies user B cannot join user A's ambulance telemetry stream)
-  - `apps/api/test/non-participant-denied.spec.ts` (verifies non-participants cannot access video tokens or consultation chats)
+  - `apps/api/test/rbac.spec.ts` (verifies role guard enforcement across `PATIENT`, `DOCTOR`, `ADMIN`, `DRIVER`)
+  - `apps/api/test/slice4-ambulance.spec.ts` (verifies `/ambulance` socket room isolation & live tracking authorization)
+  - `apps/api/test/slice3-realtime-consultation.spec.ts`, `apps/api/test/p1-consultation-guard.spec.ts`, and `apps/api/test/ws2-consultation-clinical.spec.ts` (verify non-participants cannot mint LiveKit tokens, mark messages read, or mutate sessions)
 
 ---
 
@@ -28,8 +28,8 @@ This document provides a comprehensive security review of the rebuilt MediBook t
   - MinIO Presigned URLs with 15-minute TTL, restricted to verified MIME types (`application/pdf`, `image/jpeg`, `image/png`) and 10MB max size.
   - TLS encryption across all services; HTTPS and WSS enforced in Nginx.
 - **Proof Tests:**
-  - `apps/api/test/token-rotation.spec.ts` (verifies reuse detection and token family invalidation)
-  - `apps/api/test/signed-url-scope.spec.ts` (verifies MIME type and size boundaries)
+  - `apps/api/test/p0-security-auth-leave.spec.ts` & `apps/api/test/ws4-auth-privacy.spec.ts` (verify refresh rotation reuse vs expired token handling, password reset/email verification gating, and private field stripping)
+  - `apps/api/test/slice3-realtime-consultation.spec.ts` (verifies MinIO presigned MIME type, size bounds, and attachment verification)
 
 ---
 
@@ -47,24 +47,23 @@ This document provides a comprehensive security review of the rebuilt MediBook t
 ### A04: Insecure Design & Financial Concurrency
 - **Risk:** Double-booking appointments, double-charging credit cards, claiming ambulances concurrently, orphan bookings.
 - **Implementation & Mitigations:**
-  - **Zero Double-Booking:** PostgreSQL partial unique index `UNIQUE(doctor_id, slot_time) WHERE status IN ('HELD', 'CONFIRMED', 'IN_PROGRESS')`.
+  - **Zero Double-Booking:** PostgreSQL partial unique index `UNIQUE(doctor_id, slot_time) WHERE status IN ('PENDING_PAYMENT', 'CONFIRMED', 'IN_PROGRESS')` (`0_init` + `14_active_slot_index_in_progress`), backed by Redis `hold:{doctor}:{slot}` (`{token}:{patient}`) ownership verification.
   - **Double-Entry Ledger:** Integer paise financial transactions where `SUM(debits) === SUM(credits)` strictly maintained.
-  - **Atomic Claims:** Ambulance accept uses atomic conditional updates (`updateMany` with `status: 'OFFERED'`), guaranteeing exactly 1 winning driver.
-  - **Leave Cascade:** Doctor leaves trigger dry-run conflict evaluations and automated 100% refunds without silent orphan states.
+  - **Atomic Claims:** Ambulance accept uses atomic conditional updates (`updateMany` with `status: 'OFFERED'`) plus partial unique indexes limiting active requests per patient and active trips per driver (`12_auth_privacy_ambulance` + `15_ambulance_driver_active_index`), guaranteeing 1 winning driver.
+  - **Leave Cascade:** Doctor leaves trigger dry-run conflict evaluations, block mid-call leave during `LIVE` consultations, and trigger automated 100% refunds without silent orphan states.
 - **Proof Tests:**
-  - `apps/api/test/concurrency-booking.spec.ts` (50 parallel booking race)
-  - `apps/api/test/concurrent-accept.spec.ts` (5 drivers concurrently accepting emergency request)
-  - `apps/api/test/ledger-balance.spec.ts` (zero-sum ledger invariant validation)
-  - `apps/api/test/same-webhook-replay.spec.ts` (10x webhook replay flood)
+  - `apps/api/test/slice1-booking-race.spec.ts` & `apps/api/test/ws3-scheduling-waitlist.spec.ts` (50 parallel booking race, `IN_PROGRESS` slot uniqueness, and 100-booking ref counter test)
+  - `apps/api/test/slice4-ambulance.spec.ts` (10 drivers concurrently accepting emergency request & single-active-trip constraints)
+  - `apps/api/test/slice1-payments-webhook.spec.ts` & `apps/api/test/ws1-payments-integrity.spec.ts` (10x webhook replay flood & zero-sum ledger invariant)
 
 ---
 
 ### A05: Security Misconfiguration
 - **Risk:** Default credentials, debug endpoints exposed in production, missing security headers.
 - **Implementation & Mitigations:**
-  - Startup environment schema validation with Zod (`apps/api/src/config/env.schema.ts`), failing immediately on startup if secrets or required keys are missing.
+  - Startup environment schema validation with Zod (`apps/api/src/common/config/env.schema.ts`), failing immediately on startup if secrets or required keys are missing or if `PAYMENT_PROVIDER=FAKE`/`STRIPE`, `ENABLE_DEV_ENDPOINTS=true`, or missing `AI_INTERNAL_TOKEN` are used in production.
   - Multi-stage Dockerfiles with non-root users (`USER nestjs -u 1001`, `USER nextjs -u 1001`, `USER appuser -u 1001`).
-  - Production Nginx headers: Content-Security-Policy (CSP), X-Frame-Options (SAMEORIGIN), X-Content-Type-Options (nosniff), Referrer-Policy, Strict-Transport-Security (HSTS ready).
+  - Production Nginx headers: Content-Security-Policy (CSP allowing checkout.razorpay.com and MINIO_PUBLIC_URL without `unsafe-eval`), X-Frame-Options (SAMEORIGIN), X-Content-Type-Options (nosniff), Referrer-Policy, and HTTPS/HSTS config.
 
 ---
 
@@ -80,11 +79,11 @@ This document provides a comprehensive security review of the rebuilt MediBook t
 ### A07: Identification and Authentication Failures
 - **Risk:** Brute-force credential attacks, credential stuffing, session fixation.
 - **Implementation & Mitigations:**
-  - Redis-backed rate limiting on `/api/v1/auth/login` (throttled by IP and email).
+  - Redis-backed rate limiting on `/api/auth/login` and `/api/auth/register` (throttled by IP + email and per-account failed-login lockout, failing closed when Redis is unavailable).
   - Nginx rate-limiting zone: `zone=auth_limit:10m rate=5r/s burst=10 nodelay`.
   - Access token revocation lists and rotating refresh tokens.
 - **Proof Tests:**
-  - `apps/api/test/rate-limit.spec.ts` (verifies brute-force lockouts)
+  - `apps/api/test/rate-limit.spec.ts` & `apps/api/test/ws4-auth-privacy.spec.ts` (verify brute-force lockouts & fail-closed auth limiters)
 
 ---
 
@@ -94,8 +93,8 @@ This document provides a comprehensive security review of the rebuilt MediBook t
   - Payment Webhook Inbox: Raw body HMAC-SHA256 signature verification (`X-Razorpay-Signature`) before processing. Invalid signatures rejected with HTTP 400.
   - Immutable Prescriptions: Once an appointment is marked `COMPLETED`, prescriptions are versioned (`PrescriptionVersion`), digitally signed, and cannot be modified in place. Edits create new immutable version records.
 - **Proof Tests:**
-  - `apps/api/test/bad-signature.spec.ts` (tampered signatures rejected)
-  - `apps/api/test/prescription-versioning.spec.ts` (immutable version lineage and audit)
+  - `apps/api/test/p0-payments-hardening.spec.ts` & `apps/api/test/ws1-payments-integrity.spec.ts` (tampered webhook signatures rejected & amount/currency mismatch handling)
+  - `apps/api/test/p1-prescription-concurrency-notification.spec.ts` & `apps/api/test/ws2-consultation-clinical.spec.ts` (immutable version lineage & clinical audit)
 
 ---
 
@@ -104,10 +103,10 @@ This document provides a comprehensive security review of the rebuilt MediBook t
 - **Implementation & Mitigations:**
   - Pino structured JSON logging with correlation IDs (`x-request-id`) injected into every request and error context.
   - **Immutable Audit Logging Service:** All state-changing mutations and **PHI reads** (prescriptions, consultation chat transcripts) write audit entries to the database with user ID, IP address, and resource metadata.
-  - Prometheus `/metrics` endpoint and Grafana dashboard alerting on booking conflicts, webhook lag, and auth failures.
+  - Prometheus `/metrics` endpoint protected by optional `METRICS_TOKEN` (`Authorization: Bearer` / `x-metrics-token`) or loopback/RFC1918 internal network ACL in `MetricsController` (and blocked in Nginx public ingress).
 - **Proof Tests:**
-  - `apps/api/test/metrics.spec.ts` (Prometheus exposition)
-  - Unit tests asserting `AuditService.logPhiRead` on prescription retrieval.
+  - `apps/api/test/metrics.spec.ts` (Prometheus exposition & external IP / token ACL checks)
+  - `apps/api/test/mvc-clinical-admin.spec.ts` (verifies `PHI_CLINICAL_SUMMARY_READ` and admin audit logs)
 
 ---
 
@@ -119,4 +118,4 @@ This document provides a comprehensive security review of the rebuilt MediBook t
   - FastAPI AI service enforces constant-time `X-Internal-Token` authentication (`hmac.compare_digest`), rejects non-`DOCTOR` callers on `/copilot/draft-note`, scrubs chat transcripts before upstream inference, and is isolated to internal Docker networks (`expose: ["8000"]`).
   - Strict boolean environment parsing (`strictBooleanEnv` rejecting `ENABLE_DEV_ENDPOINTS="false"` -> `false`), non-admin driver coordinates redaction on `/ambulance/drivers/online`, `ESCAPE '!'` LIKE wildcard neutralization in `DoctorService`, and `ConsultationAttachment.isVerified` checks on chat attachments.
 - **Proof Tests:**
-  - `apps/api/test/ws4-auth-privacy-ambulance.spec.ts`, `apps/api/test/ws5-ai-infra-hardening.spec.ts`, `apps/api/test/ws6-performance-search.spec.ts`, and `services/ai/evals/test_evals.py`.
+  - `apps/api/test/ws4-auth-privacy.spec.ts`, `apps/api/test/ws5-ai-infra-hardening.spec.ts`, `apps/api/test/ws6-performance-search.spec.ts`, and `services/ai/evals/test_evals.py`.

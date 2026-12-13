@@ -1,7 +1,7 @@
 # MediBook Rebuild Progress Checklist (Honest Verification Log)
 
 - **Active Branch**: `main` (rebuilt NestJS + Next.js monorepo)
-- **Verification Standard**: Zero Prisma/Redis/Postgres mocks in integration tests (Testcontainers `pgvector/pgvector:pg16` + `redis:7-alpine` with real Prisma migrations). Mutation proofs recorded in `docs/AUDIT.md`.
+- **Monorepo Layout (`apps/api`, `apps/worker`, `apps/web`, `packages/shared`, `services/ai`)**: `migrations/0_init` through `15_ambulance_driver_active_index`. Note older checklist lines below preserve historical slice notes; see the **CuraBridge Stabilization (P0/P1/P2 & UI/UX)** section at the bottom for current authoritative status.
 
 ---
 
@@ -94,3 +94,15 @@
 - [x] **Frontend UI/UX & Accessibility Upgrades (`450c193`)**:
   - Added native `<dialog>` `SearchCommandDialog` (`⌘K` shortcut) in `Navbar` (`apps/web/src/components/search-command-dialog.tsx`), `aria-current` nav state, and accessible notification popover controls.
   - Upgraded `/doctors` with hybrid search (`RELEVANCE` sort, facet counts, safe React highlight rendering, `/api/search/knowledge` fallback), `/doctors/[id]` with priority waitlist enrollment & clean form labels, `/appointments` with native `<dialog>` cancel/review modals, `/admin` with Search & Vector DB management tab, and `/passport` with `pgvector` Clinical Protocol & Policy lookup.
+
+---
+
+## CuraBridge Stabilization (P0/P1/P2 Fixes, Design System & `/driver` Portal) — COMPLETED
+- [x] **P0 Critical Fixes (`P0-1`..`P0-6`)**:
+  - Ownership-enforced Redis hold deletion (`releaseSlotHold` refuses unowned deletes), partial unique index updated to include `IN_PROGRESS` (`14_active_slot_index_in_progress`), `PAYMENT_PROVIDER=STRIPE` fail-fast rejection until implemented, payment config wired into `worker` container (`docker-compose.yml`), Nginx CSP permitting Razorpay & `MINIO_PUBLIC_URL` without `unsafe-eval`, and checkout recovery for `pending_*` order IDs.
+- [x] **P1 Functional & Security Fixes (`P1-1`..`P1-19`)**:
+  - Consultation end path allowing `CONFIRMED -> COMPLETED`, booking agent `NameError` fix without clock time (`services/ai/booking_agent.py`), POST notification reads, valid argon2id dummy hash timing equalization, post-commit waitlist Redis hold compensation, email verification enforcement & verify/forgot/reset UI, chat attachment verification before send, non-destructive refresh network error handling, auth bootstrap gating across protected routes, emergency GPS confirmation guard, IST earnings bucketing, expired refresh rotation handling, idempotent Razorpay refund lookup before retry, fail-closed `AI_INTERNAL_TOKEN`, ambulance single-active-trip partial unique index (`15_ambulance_driver_active_index`) + linear status transitions + telemetry jump guard, unified `APPOINTMENT_CANCELLED` / `APPOINTMENT_NO_SHOW` worker outbox handlers, encounter-scoped clinical summary access + `PHI_CLINICAL_SUMMARY_READ` audit, and strict webhook amount/currency enforcement.
+- [x] **CuraBridge Forest Emerald UI/UX & `/driver` Console**:
+  - Shared UI primitives (`Button`, `StatusPill`, `ModalDialog`, `PageSkeleton`, `EmptyStateCard`, `ErrorRetryCard`) with `>= 44x44` targets, `<html lang>` locale syncing, honest homepage/checkout copy, `VIDEO`-only LiveKit controls, leave impact confirmation modal on Doctor Dashboard, tab error states & rejection reason dialog on Admin Portal, localized `t.emergency.*` + `simulatorEnabled`-gated simulator on Emergency SOS, and new `/driver` EMS console behind `RoleGuard DRIVER`.
+- [x] **P2 Hardening**:
+  - Post-commit BullMQ enqueue in `pollAndPublishOutbox`, worker `processExpiryJob` step-error metric & retry propagation, `/metrics` internal network / `METRICS_TOKEN` ACL, AI copilot appointment ownership authorization, non-admin payment field stripping beyond checkout need, and `API_INTERNAL_ORIGIN` in `docker-compose.yml`.
