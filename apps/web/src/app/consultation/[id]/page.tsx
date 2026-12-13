@@ -32,6 +32,10 @@ import { registerSocket } from '@/lib/socket-registry';
 import { ClientTime } from '@/components/client-time';
 import { VitalsLabsPanel } from '@/components/clinical/vitals-labs-panel';
 import { useToast } from '@/components/toast';
+import { Button, buttonClasses } from '@/components/ui/button';
+import { StatusPill } from '@/components/ui/status-pill';
+import { ModalDialog } from '@/components/ui/dialog';
+import { PageSkeleton, ErrorRetryCard } from '@/components/ui/state-panels';
 
 interface ChatMessage {
   id: string;
@@ -572,8 +576,8 @@ export default function ConsultationRoomPage() {
 
   if (authViewState === 'loading') {
     return (
-      <div className="max-w-2xl mx-auto px-4 py-16 text-center text-sm text-slate-500">
-        Verifying your consultation session...
+      <div className="max-w-3xl mx-auto px-4 py-12">
+        <PageSkeleton rows={3} label="Verifying your consultation session..." />
       </div>
     );
   }
@@ -581,11 +585,13 @@ export default function ConsultationRoomPage() {
   if (authViewState === 'unauthenticated') {
     return (
       <div className="max-w-2xl mx-auto px-4 py-16 text-center space-y-4">
-        <AlertCircle className="w-10 h-10 text-teal-600 mx-auto" />
-        <h1 className="text-xl font-bold">Sign In Required for Consultation Room</h1>
+        <AlertCircle className="w-10 h-10 text-[#14533C] dark:text-emerald-400 mx-auto" />
+        <h1 className="text-xl font-bold text-[#132238] dark:text-white">
+          Sign In Required for Consultation Room
+        </h1>
         <Link
           href={`/auth/login?redirect=${encodeURIComponent(`/consultation/${appointmentId}`)}`}
-          className="inline-block px-5 py-2.5 rounded-xl bg-teal-600 text-white text-xs font-bold"
+          className={buttonClasses({ variant: 'primary' })}
         >
           Sign In
         </Link>
@@ -593,21 +599,51 @@ export default function ConsultationRoomPage() {
     );
   }
 
+  if (apptQuery.isLoading) {
+    return (
+      <div className="max-w-4xl mx-auto px-4 py-12">
+        <PageSkeleton rows={3} label="Loading consultation room..." />
+      </div>
+    );
+  }
+
+  if (apptQuery.isError || !apptQuery.data) {
+    return (
+      <div className="max-w-3xl mx-auto px-4 py-12 space-y-4">
+        <ErrorRetryCard
+          message={(apptQuery.error as Error)?.message || 'Unable to load consultation room'}
+          onRetry={() => apptQuery.refetch()}
+        />
+        <div className="text-center">
+          <Link href="/appointments" className="no-touch-target text-xs font-semibold text-[#14533C] dark:text-emerald-400 underline">
+            Return to Appointments
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   const appt = apptQuery.data;
+  const isVideoMode = appt?.consultationMode === 'VIDEO';
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
       {!hasConsented && !isDoctor && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 sm:p-8 max-w-lg w-full border border-slate-200 dark:border-slate-800 shadow-2xl space-y-6">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="consent-dialog-title"
+            className="bg-white dark:bg-slate-900 rounded-3xl p-6 sm:p-8 max-w-lg w-full border border-[#e3ece7] dark:border-slate-800 shadow-2xl space-y-6"
+          >
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-teal-100 dark:bg-teal-950 text-teal-600 flex items-center justify-center">
+              <div className="w-12 h-12 rounded-2xl bg-emerald-100 dark:bg-emerald-950 text-[#14533C] dark:text-emerald-400 flex items-center justify-center">
                 <ShieldCheck className="w-7 h-7" />
               </div>
               <div>
-                <h3 className="font-bold text-lg text-slate-900 dark:text-white">
+                <h2 id="consent-dialog-title" className="font-bold text-lg text-[#132238] dark:text-white">
                   Telemedicine Informed Consent
-                </h3>
+                </h2>
                 <p className="text-xs text-slate-500">
                   India Telemedicine Practice Guidelines 2020 Compliance
                 </p>
@@ -616,19 +652,20 @@ export default function ConsultationRoomPage() {
 
             <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-xs text-slate-600 dark:text-slate-300 space-y-2">
               <p>
-                By joining this remote consultation with {appt?.doctorName || 'your attending physician'}, you confirm you are in India and consent to encrypted video & chat consultation.
+                By joining this remote consultation with {appt?.doctorName || 'your attending physician'}, you confirm you are in India and consent to encrypted consultation.
               </p>
               <p>If experiencing acute medical emergency, dial 112 immediately.</p>
             </div>
 
-            <button
-              type="button"
-              disabled={consentMutation.isPending}
+            <Button
+              variant="primary"
+              size="lg"
+              loading={consentMutation.isPending}
               onClick={() => consentMutation.mutate()}
-              className="w-full py-3.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-sm shadow-md"
+              className="w-full"
             >
               {consentMutation.isPending ? 'Recording Consent...' : 'I Consent & Join Consultation Room'}
-            </button>
+            </Button>
           </div>
         </div>
       )}
@@ -636,16 +673,19 @@ export default function ConsultationRoomPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-2 border-b border-slate-200 dark:border-slate-800">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl sm:text-2xl font-bold text-[#132238] dark:text-white">
               Consultation Room {appt ? `• ${appt.doctorName}` : ''}
             </h1>
-            <span className="text-[10px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 px-2 py-0.5 rounded-full">
-              {livekitStatus}
-            </span>
+            {appt?.status && <StatusPill status={appt.status} />}
+            {isVideoMode && (
+              <span className="text-[10px] font-bold bg-emerald-100 text-[#14533C] dark:bg-emerald-950 dark:text-emerald-300 px-2.5 py-1 rounded-full">
+                {livekitStatus}
+              </span>
+            )}
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Ref: {appt?.bookingRef || appointmentId} • Consent: {hasConsented ? 'Verified' : 'Pending'}
+            Ref: {appt?.bookingRef || appointmentId} • Mode: {appt.consultationMode} • Consent: {hasConsented ? 'Verified' : 'Pending'}
           </p>
         </div>
 
@@ -653,21 +693,21 @@ export default function ConsultationRoomPage() {
           <button
             type="button"
             onClick={() => setActiveTab('video')}
-            className={`px-3 py-1.5 rounded-lg ${activeTab === 'video' ? 'bg-white dark:bg-slate-900 text-teal-600 shadow-sm' : 'text-slate-500'}`}
+            className={`px-3 py-1.5 rounded-lg ${activeTab === 'video' ? 'bg-white dark:bg-slate-900 text-[#14533C] dark:text-emerald-400 shadow-sm font-bold' : 'text-slate-500'}`}
           >
-            Video &amp; Chat
+            {isVideoMode ? 'Video & Chat' : 'Chat Room'}
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('vitals')}
-            className={`px-3 py-1.5 rounded-lg ${activeTab === 'vitals' ? 'bg-white dark:bg-slate-900 text-teal-600 shadow-sm' : 'text-slate-500'}`}
+            className={`px-3 py-1.5 rounded-lg ${activeTab === 'vitals' ? 'bg-white dark:bg-slate-900 text-[#14533C] dark:text-emerald-400 shadow-sm font-bold' : 'text-slate-500'}`}
           >
             Vitals &amp; Labs
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('prescription')}
-            className={`px-3 py-1.5 rounded-lg ${activeTab === 'prescription' ? 'bg-white dark:bg-slate-900 text-teal-600 shadow-sm' : 'text-slate-500'}`}
+            className={`px-3 py-1.5 rounded-lg ${activeTab === 'prescription' ? 'bg-white dark:bg-slate-900 text-[#14533C] dark:text-emerald-400 shadow-sm font-bold' : 'text-slate-500'}`}
           >
             Digital Prescription
           </button>
@@ -675,7 +715,7 @@ export default function ConsultationRoomPage() {
             <button
               type="button"
               onClick={() => setActiveTab('copilot')}
-              className={`px-3 py-1.5 rounded-lg ${activeTab === 'copilot' ? 'bg-white dark:bg-slate-900 text-teal-600 shadow-sm' : 'text-slate-500'}`}
+              className={`px-3 py-1.5 rounded-lg ${activeTab === 'copilot' ? 'bg-white dark:bg-slate-900 text-[#14533C] dark:text-emerald-400 shadow-sm font-bold' : 'text-slate-500'}`}
             >
               AI Clinical Note
             </button>
@@ -685,23 +725,27 @@ export default function ConsultationRoomPage() {
 
       {activeTab === 'video' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 lg:h-[640px]">
-          <div className="lg:col-span-2 min-h-[380px] lg:min-h-0 bg-slate-900 rounded-3xl overflow-hidden relative flex flex-col justify-between p-4 shadow-xl border border-slate-800">
-            <video
-              ref={remoteVideoRef}
-              autoPlay
-              playsInline
-              className="absolute inset-0 w-full h-full object-cover"
-            />
+          <div className="lg:col-span-2 min-h-[340px] lg:min-h-0 bg-slate-900 rounded-3xl overflow-hidden relative flex flex-col justify-between p-4 shadow-xl border border-slate-800">
+            {isVideoMode && (
+              <video
+                ref={remoteVideoRef}
+                autoPlay
+                playsInline
+                className="absolute inset-0 w-full h-full object-cover"
+              />
+            )}
             <div className="relative z-10 flex flex-col gap-2 w-full text-white text-xs">
               <div className="flex items-center justify-between">
-                <span className="bg-black/50 px-3 py-1 rounded-full">{livekitStatus}</span>
-                {livekitError && (
+                <span className="bg-black/50 px-3 py-1 rounded-full">
+                  {isVideoMode ? livekitStatus : `${appt?.consultationMode} Channel`}
+                </span>
+                {livekitError && isVideoMode && (
                   <span className="bg-amber-900/80 text-amber-200 px-3 py-1 rounded-full text-[11px]">
                     {livekitError}
                   </span>
                 )}
               </div>
-              {permissionError && (
+              {permissionError && isVideoMode && (
                 <div className="p-2.5 rounded-xl bg-rose-950/80 border border-rose-500/50 text-rose-200 text-xs flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
                   <span>{permissionError}</span>
@@ -727,41 +771,41 @@ export default function ConsultationRoomPage() {
 
             {appt?.consultationMode === 'IN_CLINIC' ? (
               <div className="relative z-10 flex flex-col items-center justify-center text-white text-center px-6">
-                <div className="w-16 h-16 rounded-full bg-teal-900/60 border-2 border-teal-500/40 flex items-center justify-center text-teal-400 mb-3">
+                <div className="w-16 h-16 rounded-full bg-emerald-900/60 border-2 border-emerald-500/40 flex items-center justify-center text-emerald-400 mb-3">
                   <Building className="w-8 h-8" />
                 </div>
                 <h2 className="text-xl font-bold">In-Clinic Consultation Chamber</h2>
                 <p className="text-xs text-slate-300 mt-1 max-w-md">
-                  Physical clinic appointment with {appt?.doctorName || 'Doctor'}. Use the right panel for instant clinical chat, review digital prescriptions, vitals, and lab orders.
+                  Physical clinic appointment with {appt?.doctorName || 'Doctor'}. Use the right panel for instant clinical chat, digital prescriptions, vitals, and lab orders.
                 </p>
-                <span className="mt-3 px-3 py-1 rounded-full bg-teal-500/20 text-teal-300 text-xs font-semibold">
+                <span className="mt-3 px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-xs font-semibold">
                   Mode: In-Clinic Chamber Visit
                 </span>
               </div>
             ) : appt?.consultationMode === 'CHAT' ? (
               <div className="relative z-10 flex flex-col items-center justify-center text-white text-center px-6">
-                <div className="w-16 h-16 rounded-full bg-purple-900/60 border-2 border-purple-500/40 flex items-center justify-center text-purple-400 mb-3">
+                <div className="w-16 h-16 rounded-full bg-emerald-900/60 border-2 border-emerald-500/40 flex items-center justify-center text-emerald-400 mb-3">
                   <MessageSquare className="w-8 h-8" />
                 </div>
                 <h2 className="text-xl font-bold">Live Telehealth Chat Consultation</h2>
                 <p className="text-xs text-slate-300 mt-1 max-w-md">
-                  Active text consultation channel with {appt?.doctorName || 'Doctor'}. Send messages and medical attachments via the chat pane on the right.
+                  Active text consultation channel with {appt?.doctorName || 'Doctor'}. Send verified medical attachments and messages via the chat pane on the right.
                 </p>
-                <span className="mt-3 px-3 py-1 rounded-full bg-purple-500/20 text-purple-300 text-xs font-semibold">
-                  Mode: Real-time Socket Chat
+                <span className="mt-3 px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-xs font-semibold">
+                  Mode: Encrypted Real-Time Chat
                 </span>
               </div>
             ) : (
               <div className="relative z-10 flex flex-col items-center justify-center text-white pointer-events-none">
-                <div className="w-24 h-24 rounded-full bg-slate-800/80 border-2 border-teal-500/40 flex items-center justify-center text-2xl font-bold">
+                <div className="w-24 h-24 rounded-full bg-slate-800/80 border-2 border-emerald-500/40 flex items-center justify-center text-2xl font-bold">
                   {(appt?.doctorName || 'MD').replace(/^Dr\.\s*/i, '').slice(0, 2).toUpperCase()}
                 </div>
                 <p className="mt-2 font-bold text-sm">{appt?.doctorName || 'Attending Physician'}</p>
-                <p className="text-xs text-teal-400">{appt?.specialty || 'Telehealth'}</p>
+                <p className="text-xs text-emerald-400">{appt?.specialty || 'Telehealth'}</p>
               </div>
             )}
 
-            {appt?.consultationMode === 'VIDEO' && (
+            {isVideoMode && (
               <div className="absolute bottom-20 right-6 w-36 h-28 rounded-2xl bg-slate-800 border-2 border-slate-700 overflow-hidden shadow-lg flex items-center justify-center text-white text-xs z-10">
                 <video ref={localVideoRef} autoPlay muted playsInline className="w-full h-full object-cover" />
                 {!isCameraOn && (
@@ -774,60 +818,67 @@ export default function ConsultationRoomPage() {
 
             <div className="z-10 flex flex-wrap items-center justify-center gap-3 bg-slate-950/80 backdrop-blur-md max-w-lg mx-auto py-2.5 px-6 rounded-2xl border border-slate-800">
               {isDoctor && appt?.status === 'CONFIRMED' && (
-                <button
-                  type="button"
-                  disabled={updateStatusMutation.isPending}
+                <Button
+                  variant="primary"
+                  loading={updateStatusMutation.isPending}
                   onClick={() => updateStatusMutation.mutate('LIVE')}
-                  className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-sm disabled:opacity-50"
                 >
                   Start Consultation
-                </button>
+                </Button>
               )}
               {isDoctor &&
                 (appt?.status === 'CONFIRMED' ||
                   appt?.status === 'IN_PROGRESS' ||
                   appt?.consultation?.status === 'LIVE') && (
-                <button
-                  type="button"
+                <Button
+                  variant="danger"
                   disabled={updateStatusMutation.isPending}
                   onClick={() => setShowEndModal(true)}
-                  className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition shadow-sm disabled:opacity-50"
                 >
                   End &amp; Complete
+                </Button>
+              )}
+              {isVideoMode && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !isMicOn;
+                      setIsMicOn(next);
+                      roomRef.current?.localParticipant.setMicrophoneEnabled(next).catch(() => {});
+                    }}
+                    className={`p-3 rounded-full ${isMicOn ? 'bg-slate-800 text-white' : 'bg-rose-600 text-white'}`}
+                    aria-label={isMicOn ? 'Mute Microphone' : 'Unmute Microphone'}
+                    title={isMicOn ? 'Mute Microphone' : 'Unmute Microphone'}
+                  >
+                    {isMicOn ? <Mic className="w-5 h-5" aria-hidden="true" /> : <MicOff className="w-5 h-5" aria-hidden="true" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !isCameraOn;
+                      setIsCameraOn(next);
+                      roomRef.current?.localParticipant.setCameraEnabled(next).catch(() => {});
+                    }}
+                    className={`p-3 rounded-full ${isCameraOn ? 'bg-slate-800 text-white' : 'bg-rose-600 text-white'}`}
+                    aria-label={isCameraOn ? 'Turn Off Camera' : 'Turn On Camera'}
+                    title={isCameraOn ? 'Turn Off Camera' : 'Turn On Camera'}
+                  >
+                    {isCameraOn ? <Video className="w-5 h-5" aria-hidden="true" /> : <VideoOff className="w-5 h-5" aria-hidden="true" />}
+                  </button>
+                </>
+              )}
+              {!isDoctor && (
+                <button
+                  type="button"
+                  onClick={() => setShowEndModal(true)}
+                  className="p-3 rounded-full bg-rose-600 hover:bg-rose-700 text-white shadow-md transition-colors"
+                  aria-label="Leave Consultation Room"
+                  title="Leave Consultation Room"
+                >
+                  <PhoneOff className="w-5 h-5" aria-hidden="true" />
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !isMicOn;
-                  setIsMicOn(next);
-                  roomRef.current?.localParticipant.setMicrophoneEnabled(next).catch(() => {});
-                }}
-                className={`p-3 rounded-full ${isMicOn ? 'bg-slate-800 text-white' : 'bg-rose-600 text-white'}`}
-                title={isMicOn ? 'Mute Microphone' : 'Unmute Microphone'}
-              >
-                {isMicOn ? <Mic className="w-5 h-5" /> : <MicOff className="w-5 h-5" />}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !isCameraOn;
-                  setIsCameraOn(next);
-                  roomRef.current?.localParticipant.setCameraEnabled(next).catch(() => {});
-                }}
-                className={`p-3 rounded-full ${isCameraOn ? 'bg-slate-800 text-white' : 'bg-rose-600 text-white'}`}
-                title={isCameraOn ? 'Turn Off Camera' : 'Turn On Camera'}
-              >
-                {isCameraOn ? <Video className="w-5 h-5" /> : <VideoOff className="w-5 h-5" />}
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowEndModal(true)}
-                className="p-3 rounded-full bg-rose-600 hover:bg-rose-700 text-white shadow-md transition-colors"
-                title={isDoctor ? 'End & Complete Consultation' : 'Leave Consultation'}
-              >
-                <PhoneOff className="w-5 h-5" />
-              </button>
             </div>
           </div>
 
@@ -851,10 +902,11 @@ export default function ConsultationRoomPage() {
                 type="button"
                 disabled={uploading}
                 onClick={() => fileInputRef.current?.click()}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-teal-600"
+                className="p-2 rounded-lg text-slate-500 hover:text-[#14533C] dark:hover:text-emerald-400"
+                aria-label="Upload attachment"
                 title="Upload medical PDF/image via MinIO presigned URL"
               >
-                <Paperclip className="w-4 h-4" />
+                <Paperclip className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
 
@@ -872,7 +924,7 @@ export default function ConsultationRoomPage() {
                     <div
                       className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 ${
                         isMine
-                          ? 'bg-teal-600 text-white rounded-br-sm'
+                          ? 'bg-[#14533C] text-white rounded-br-sm'
                           : 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white rounded-bl-sm'
                       }`}
                     >
@@ -890,13 +942,13 @@ export default function ConsultationRoomPage() {
                     </div>
                     <div className="flex items-center gap-1 text-[10px] text-slate-400 mt-1 px-1">
                       <span><ClientTime datetime={m.createdAt} mode="time" /></span>
-                      {isMine && <CheckCheck className="w-3 h-3 text-teal-600" />}
+                      {isMine && <CheckCheck className="w-3 h-3 text-[#14533C] dark:text-emerald-400" />}
                     </div>
                   </div>
                 );
               })}
               {isTyping && (
-                <div className="text-[11px] italic text-teal-600 dark:text-teal-400 px-1">
+                <div className="text-[11px] italic text-[#14533C] dark:text-emerald-400 px-1">
                   Participant is typing...
                 </div>
               )}
@@ -907,7 +959,11 @@ export default function ConsultationRoomPage() {
               onSubmit={handleSendMessage}
               className="p-3 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2"
             >
+              <label htmlFor="consultation-chat-input" className="visually-hidden">
+                Type consultation chat message
+              </label>
               <input
+                id="consultation-chat-input"
                 type="text"
                 value={inputMsg}
                 onChange={(e) => {
@@ -920,29 +976,33 @@ export default function ConsultationRoomPage() {
                 placeholder="Type message..."
                 className="flex-1 bg-slate-100 dark:bg-slate-800 border-none rounded-xl px-3.5 py-2 text-xs text-slate-900 dark:text-white"
               />
-              <button
+              <Button
                 type="submit"
+                variant="primary"
+                size="icon"
                 disabled={!inputMsg.trim()}
-                className="p-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white disabled:opacity-40"
+                aria-label="Send chat message"
               >
-                <Send className="w-4 h-4" />
-              </button>
+                <Send className="w-4 h-4" aria-hidden="true" />
+              </Button>
             </form>
           </div>
         </div>
       )}
 
       {activeTab === 'prescription' && (
-        <div className="max-w-3xl mx-auto p-8 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl space-y-6">
+        <div className="max-w-3xl mx-auto p-8 rounded-3xl bg-white dark:bg-slate-900 border border-[#e3ece7] dark:border-slate-800 shadow-xl space-y-6">
           <div className="flex items-start justify-between border-b border-slate-200 dark:border-slate-800 pb-4">
             <div>
-              <h2 className="text-xl font-bold">Immutable Digital Prescription</h2>
+              <h2 className="text-xl font-bold text-[#132238] dark:text-white">
+                Immutable Digital Prescription
+              </h2>
               <p className="text-xs text-slate-500">
                 {appt?.doctorName} ({appt?.licenseNumber || 'Verified'})
               </p>
             </div>
             {rxQuery.data && (
-              <span className="text-xs font-mono font-bold bg-teal-100 text-teal-700 px-3 py-1 rounded-full">
+              <span className="text-xs font-mono font-bold bg-emerald-100 text-[#14533C] dark:bg-emerald-950 dark:text-emerald-300 px-3 py-1 rounded-full">
                 v{rxQuery.data.currentVersion}.0
               </span>
             )}
@@ -1017,10 +1077,11 @@ export default function ConsultationRoomPage() {
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label htmlFor="rx-diagnosis-input" className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Primary Clinical Diagnosis *
                 </label>
                 <input
+                  id="rx-diagnosis-input"
                   type="text"
                   required
                   value={rxDiagnosis}
@@ -1033,9 +1094,9 @@ export default function ConsultationRoomPage() {
               {/* Multi-Medicine List */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <label className="font-semibold text-slate-700 dark:text-slate-300">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">
                     Prescribed Medications ({rxMedicines.length}) *
-                  </label>
+                  </span>
                   <button
                     type="button"
                     onClick={() =>
@@ -1050,7 +1111,7 @@ export default function ConsultationRoomPage() {
                         },
                       ])
                     }
-                    className="px-2.5 py-1 rounded-lg bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800 text-[11px] font-bold flex items-center gap-1 hover:bg-teal-100"
+                    className="no-touch-target px-3 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-[#14533C] dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold flex items-center gap-1 hover:bg-emerald-100"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>Add Medicine</span>
@@ -1128,10 +1189,11 @@ export default function ConsultationRoomPage() {
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label htmlFor="rx-advice-input" className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   General Directions &amp; Clinical Advice
                 </label>
                 <textarea
+                  id="rx-advice-input"
                   rows={2}
                   value={rxAdvice}
                   onChange={(e) => setRxAdvice(e.target.value)}
@@ -1142,16 +1204,16 @@ export default function ConsultationRoomPage() {
 
               <div className="flex items-center justify-between pt-2">
                 <span className="text-[11px] text-slate-400">
-                  {rxDiagnosis.trim().length < 3 ? '⚠️ Enter diagnosis (min 3 chars)' : '✓ Validated and ready to issue'}
+                  {rxDiagnosis.trim().length < 3 ? 'Enter diagnosis (min 3 chars)' : 'Validated and ready to issue'}
                 </span>
-                <button
-                  type="button"
-                  disabled={saveRxMutation.isPending || rxDiagnosis.trim().length < 3 || rxMedicines.every((m) => !m.name.trim())}
+                <Button
+                  variant="primary"
+                  loading={saveRxMutation.isPending}
+                  disabled={rxDiagnosis.trim().length < 3 || rxMedicines.every((m) => !m.name.trim())}
                   onClick={() => saveRxMutation.mutate()}
-                  className="px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white font-bold text-xs shadow-sm transition-colors"
                 >
                   {saveRxMutation.isPending ? 'Signing Rx...' : 'Sign & Issue Digital Rx'}
-                </button>
+                </Button>
               </div>
             </div>
           )}
@@ -1163,26 +1225,29 @@ export default function ConsultationRoomPage() {
       )}
 
       {activeTab === 'copilot' && isDoctor && (
-        <div className="max-w-3xl mx-auto p-8 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl space-y-6">
-          <div className="flex items-center justify-between">
+        <div className="max-w-3xl mx-auto p-8 rounded-3xl bg-white dark:bg-slate-900 border border-[#e3ece7] dark:border-slate-800 shadow-xl space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <Bot className="w-6 h-6 text-teal-600" />
-              <h2 className="text-lg font-bold">AI Clinical Note Copilot (Draft)</h2>
+              <Bot className="w-6 h-6 text-[#14533C] dark:text-emerald-400" />
+              <h2 className="text-lg font-bold text-[#132238] dark:text-white">
+                AI Clinical Note Copilot (Draft)
+              </h2>
             </div>
-            <button
-              type="button"
-              disabled={copilotMutation.isPending}
+            <Button
+              variant="primary"
+              loading={copilotMutation.isPending}
               onClick={() => copilotMutation.mutate()}
-              className="px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-bold"
             >
               {copilotMutation.isPending ? 'Drafting...' : 'Generate SOAP Draft from Chat'}
-            </button>
+            </Button>
           </div>
           {copilotNote && (
             <div className="space-y-3 text-xs">
               {(['subjective', 'objective', 'assessment', 'plan'] as const).map((k) => (
                 <div key={k} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800">
-                  <span className="font-bold uppercase text-teal-600 text-[10px]">{k}</span>
+                  <span className="font-bold uppercase text-[#14533C] dark:text-emerald-400 text-[10px]">
+                    {k}
+                  </span>
                   <p className="mt-1">{copilotNote[k]}</p>
                 </div>
               ))}
@@ -1191,56 +1256,53 @@ export default function ConsultationRoomPage() {
         </div>
       )}
 
-      {/* Red Confirmation Modal: End Consultation */}
-      {showEndModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 p-6 border border-rose-200 dark:border-rose-900 shadow-2xl space-y-4">
-            <div className="w-12 h-12 rounded-2xl bg-rose-100 dark:bg-rose-950/80 text-rose-600 flex items-center justify-center mx-auto">
-              <PhoneOff className="w-6 h-6" />
-            </div>
-            <div className="text-center space-y-1">
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                {isDoctor ? 'End Consultation Session?' : 'Leave Consultation Room?'}
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                {isDoctor
-                  ? 'This will finalize the appointment, conclude active video & chat, and archive the medical consultation session.'
-                  : 'Are you sure you want to leave the active consultation room?'}
-              </p>
-            </div>
-            <div className="grid grid-cols-2 gap-2 pt-2">
-              <button
-                type="button"
-                disabled={updateStatusMutation.isPending}
-                onClick={() => setShowEndModal(false)}
-                className="py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={updateStatusMutation.isPending}
-                onClick={() => {
-                  if (isDoctor) {
-                    updateStatusMutation.mutate('ENDED');
-                  } else {
-                    roomRef.current?.disconnect();
-                    setShowEndModal(false);
-                    toast.info('Left consultation room.');
-                  }
-                }}
-                className="py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-md disabled:opacity-50"
-              >
-                {isDoctor
-                  ? updateStatusMutation.isPending
-                    ? 'Ending...'
-                    : 'End Consultation'
-                  : 'Leave Room'}
-              </button>
-            </div>
+      {/* Confirmation Modal: End Consultation or Leave Room (focus-trapped + Escape) */}
+      <ModalDialog
+        open={showEndModal}
+        onClose={() => setShowEndModal(false)}
+        titleId="end-consultation-title"
+        title={isDoctor ? 'End Consultation Session?' : 'Leave Consultation Room?'}
+        maxWidthClass="max-w-sm"
+      >
+        <div className="space-y-4">
+          <div className="w-12 h-12 rounded-2xl bg-rose-100 dark:bg-rose-950/80 text-rose-600 flex items-center justify-center mx-auto">
+            <PhoneOff className="w-6 h-6" aria-hidden="true" />
+          </div>
+          <p className="text-xs text-center text-slate-500 dark:text-slate-400">
+            {isDoctor
+              ? 'This will finalize the appointment, conclude active consultation, and unlock digital prescription signing.'
+              : 'Are you sure you want to leave the active consultation room?'}
+          </p>
+          <div className="grid grid-cols-2 gap-2 pt-2">
+            <Button
+              variant="secondary"
+              disabled={updateStatusMutation.isPending}
+              onClick={() => setShowEndModal(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              loading={updateStatusMutation.isPending}
+              onClick={() => {
+                if (isDoctor) {
+                  updateStatusMutation.mutate('ENDED');
+                } else {
+                  roomRef.current?.disconnect();
+                  setShowEndModal(false);
+                  toast.info('Left consultation room.');
+                }
+              }}
+            >
+              {isDoctor
+                ? updateStatusMutation.isPending
+                  ? 'Ending...'
+                  : 'End Consultation'
+                : 'Leave Room'}
+            </Button>
           </div>
         </div>
-      )}
+      </ModalDialog>
     </div>
   );
 }
