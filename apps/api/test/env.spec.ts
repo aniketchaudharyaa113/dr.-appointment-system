@@ -104,4 +104,15 @@ describe('Environment Schema Validation (Fail-Fast)', () => {
       expect(paths).toContain('ENABLE_DEV_ENDPOINTS');
     }
   });
+
+  it('P0-3: rejects PAYMENT_PROVIDER=STRIPE at boot in any environment', () => {
+    for (const nodeEnv of ['development', 'test', 'production'] as const) {
+      const parsed = EnvSchema.safeParse({
+        ...baseValid,
+        NODE_ENV: nodeEnv,
+        PAYMENT_PROVIDER: 'STRIPE',
+      });
+      expect(parsed.success).toBe(false);
+    }
+  });
 });

@@ -17,11 +17,33 @@ export type RefundExecutor = (
   params: RefundExecutionParams,
 ) => Promise<RefundExecutionResult>;
 
+export function resolveWorkerPaymentProvider(): 'RAZORPAY' | 'FAKE' {
+  const raw = process.env.PAYMENT_PROVIDER?.trim().toUpperCase();
+  if (!raw) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('PAYMENT_PROVIDER must be explicitly configured in production');
+    }
+    return 'FAKE';
+  }
+  if (raw === 'STRIPE') {
+    throw new Error(
+      'PAYMENT_PROVIDER=STRIPE is not supported until a real Stripe refund integration exists',
+    );
+  }
+  if (raw !== 'RAZORPAY' && raw !== 'FAKE') {
+    throw new Error(`Unsupported PAYMENT_PROVIDER: ${raw}`);
+  }
+  if (raw === 'FAKE' && process.env.NODE_ENV === 'production') {
+    throw new Error('FAKE payment provider cannot execute refunds in production');
+  }
+  return raw;
+}
+
 /**
  * Executes a refund against the configured payment provider (Razorpay or sandbox FAKE).
  */
 export const executeProviderRefund: RefundExecutor = async (params) => {
-  const provider = (process.env.PAYMENT_PROVIDER || 'FAKE').toUpperCase();
+  const provider = resolveWorkerPaymentProvider();
 
   if (provider === 'RAZORPAY') {
     const keyId = process.env.RAZORPAY_KEY_ID || '';

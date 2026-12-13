@@ -5,9 +5,9 @@ import { LedgerService } from './services/ledger.service';
 import { RefundPolicyService } from './services/refund-policy.service';
 import { FakePaymentProvider } from './providers/fake.provider';
 import { RazorpayProvider } from './providers/razorpay.provider';
-import { StripeProvider } from './providers/stripe.provider';
 import { PAYMENT_PROVIDER } from './providers/payment-provider.interface';
 import { PlatformModule } from '../platform/platform.module';
+import { env } from '../../common/config/env.schema';
 
 @Module({
   imports: [PlatformModule],
@@ -18,20 +18,17 @@ import { PlatformModule } from '../platform/platform.module';
     PaymentService,
     FakePaymentProvider,
     RazorpayProvider,
-    StripeProvider,
     {
       provide: PAYMENT_PROVIDER,
       useFactory: (
         fake: FakePaymentProvider,
         rzp: RazorpayProvider,
-        stripe: StripeProvider,
       ) => {
-        const selected = process.env.PAYMENT_PROVIDER?.toUpperCase();
-        if (selected === 'RAZORPAY') return rzp;
-        if (selected === 'STRIPE') return stripe;
-        return fake;
+        if (env.PAYMENT_PROVIDER === 'RAZORPAY') return rzp;
+        if (env.PAYMENT_PROVIDER === 'FAKE') return fake;
+        throw new Error(`Unsupported PAYMENT_PROVIDER: ${String(env.PAYMENT_PROVIDER)}`);
       },
-      inject: [FakePaymentProvider, RazorpayProvider, StripeProvider],
+      inject: [FakePaymentProvider, RazorpayProvider],
     },
   ],
   exports: [PaymentService, LedgerService, RefundPolicyService, PAYMENT_PROVIDER],

@@ -38,8 +38,8 @@ export const EnvSchema = z
     CLINIC_TIMEZONE: z.string().default(SHARED_CLINIC_TIMEZONE),
     PLATFORM_COMMISSION_BPS: z.coerce.number().int().min(0).max(10000).default(DEFAULT_PLATFORM_COMMISSION_BPS),
     ENABLE_DEV_ENDPOINTS: strictBooleanEnv.default(false),
-    // Payments (fail-fast: no hardcoded secret defaults)
-    PAYMENT_PROVIDER: z.enum(['RAZORPAY', 'STRIPE', 'FAKE']).default('FAKE'),
+    // Payments (fail-fast: no hardcoded secret defaults; STRIPE disabled until real integration exists)
+    PAYMENT_PROVIDER: z.enum(['RAZORPAY', 'FAKE']).default('FAKE'),
     PAYMENT_WEBHOOK_SECRET: optionalSecretMin8,
     RAZORPAY_KEY_ID: z.preprocess(
       (val) => (typeof val === 'string' && val.trim() === '' ? undefined : val),

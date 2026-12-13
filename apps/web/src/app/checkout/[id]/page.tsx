@@ -94,9 +94,42 @@ export default function CheckoutPage() {
   });
 
   const [isOpeningRazorpay, setIsOpeningRazorpay] = useState(false);
+  const [isConfirmingPayment, setIsConfirmingPayment] = useState(false);
+
+  const pollUntilConfirmed = async () => {
+    setIsConfirmingPayment(true);
+    try {
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const fresh = await fetchApi<AppointmentDetail>(`/appointments/${appointmentId}`);
+        queryClient.setQueryData(['appointment', appointmentId], fresh);
+        if (fresh.status === 'CONFIRMED' || fresh.status === 'IN_PROGRESS' || fresh.status === 'COMPLETED') {
+          queryClient.invalidateQueries({ queryKey: ['my-appointments'] });
+          router.push(`/appointments/${appointmentId}/confirmed`);
+          return;
+        }
+        if (fresh.status === 'CANCELLED' || fresh.status === 'REFUNDED' || fresh.status === 'NO_SHOW') {
+          setCheckoutError(`Appointment became ${fresh.status}. Please check My Appointments or try again.`);
+          return;
+        }
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+      setCheckoutError(
+        'Payment received, awaiting confirmation webhook. Please refresh in a few seconds.',
+      );
+    } catch (err: any) {
+      setCheckoutError(err?.message || 'Unable to verify payment confirmation status.');
+    } finally {
+      setIsConfirmingPayment(false);
+    }
+  };
 
   const handlePayWithRazorpay = async () => {
-    if (!paymentOrder) return;
+    if (!paymentOrder || isConfirmingPayment) return;
+    const key = paymentConfigQuery.data?.keyId;
+    if (!key) {
+      setCheckoutError('Razorpay checkout key is not configured.');
+      return;
+    }
     setIsOpeningRazorpay(true);
     setCheckoutError(null);
     try {
@@ -106,11 +139,6 @@ export default function CheckoutPage() {
         setIsOpeningRazorpay(false);
         return;
       }
-
-      const key =
-        paymentConfigQuery.data?.keyId ||
-        process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID ||
-        'rzp_test_placeholder';
 
       const options = {
         key,
@@ -125,12 +153,10 @@ export default function CheckoutPage() {
           contact: user?.phone || '',
         },
         theme: {
-          color: '#0d9488',
+          color: '#14533C',
         },
         handler: function () {
-          queryClient.invalidateQueries({ queryKey: ['appointment', appointmentId] });
-          queryClient.invalidateQueries({ queryKey: ['my-appointments'] });
-          router.push(`/appointments/${appointmentId}/confirmed`);
+          void pollUntilConfirmed();
         },
         modal: {
           ondismiss: function () {
@@ -153,9 +179,9 @@ export default function CheckoutPage() {
     }
   };
 
-  const canShowSimulator =
-    process.env.NEXT_PUBLIC_ENABLE_PAYMENT_SIMULATOR === 'true' &&
-    paymentConfigQuery.data?.simulatorEnabled === true;
+  const canShowSimulator = paymentConfigQuery.data?.simulatorEnabled === true;
+  const canPayWithRazorpay =
+    paymentConfigQuery.data?.provider === 'RAZORPAY' && Boolean(paymentConfigQuery.data?.keyId);
 
   const createCheckoutMutation = useMutation({
     mutationFn: () =>
@@ -357,11 +383,15 @@ export default function CheckoutPage() {
             )}
 
             {/* Payment Actions: Real Gateway or Dev Simulator */}
-            {canShowSimulator ? (
+            {paymentConfigQuery.isLoading ? (
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500">
+                Loading payment gateway configuration...
+              </div>
+            ) : canShowSimulator ? (
               <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
                 <button
                   type="button"
-                  disabled={!paymentOrder || simulateWebhookMutation.isPending || secondsLeft === 0}
+                  disabled={!paymentOrder || simulateWebhookMutation.isPending || isConfirmingPayment || secondsLeft === 0}
                   onClick={() => simulateWebhookMutation.mutate('payment.captured')}
                   className="w-full py-3.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-40 text-white font-bold text-sm shadow-md transition-all flex items-center justify-center gap-2"
                 >
@@ -378,22 +408,26 @@ export default function CheckoutPage() {
 
                 <button
                   type="button"
-                  disabled={!paymentOrder || simulateWebhookMutation.isPending}
+                  disabled={!paymentOrder || simulateWebhookMutation.isPending || isConfirmingPayment}
                   onClick={() => simulateWebhookMutation.mutate('payment.failed')}
                   className="w-full py-2.5 px-4 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 text-xs font-semibold transition-colors"
                 >
                   Simulate Payment Failure (Signed Failure Webhook)
                 </button>
               </div>
-            ) : (
+            ) : canPayWithRazorpay ? (
               <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
                 <button
                   type="button"
-                  disabled={!paymentOrder || isOpeningRazorpay || secondsLeft === 0}
+                  disabled={!paymentOrder || isOpeningRazorpay || isConfirmingPayment || secondsLeft === 0}
                   onClick={handlePayWithRazorpay}
                   className="w-full py-3.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-40 text-white font-bold text-sm shadow-md transition-all flex items-center justify-center gap-2"
                 >
-                  {isOpeningRazorpay ? (
+                  {isConfirmingPayment ? (
+                    <>
+                      <Sparkles className="w-4 h-4 animate-spin" /> Confirming Payment & Slot...
+                    </>
+                  ) : isOpeningRazorpay ? (
                     <>
                       <Sparkles className="w-4 h-4 animate-spin" /> Opening Razorpay Secure Checkout...
                     </>
@@ -403,6 +437,13 @@ export default function CheckoutPage() {
                     </>
                   )}
                 </button>
+              </div>
+            ) : (
+              <div
+                role="alert"
+                className="pt-4 border-t border-slate-100 dark:border-slate-800 text-xs font-medium text-rose-600 dark:text-rose-400"
+              >
+                Online payment checkout is not currently configured for this environment. Please contact clinic support.
               </div>
             )}
 
@@ -470,15 +511,15 @@ export default function CheckoutPage() {
             >
               <Lock className="w-3.5 h-3.5" /> {simulateWebhookMutation.isPending ? 'Simulating...' : 'Simulate Pay'}
             </button>
-          ) : (
+          ) : canPayWithRazorpay ? (
             <button
               onClick={handlePayWithRazorpay}
-              disabled={!paymentOrder || isOpeningRazorpay || secondsLeft === 0}
+              disabled={!paymentOrder || isOpeningRazorpay || isConfirmingPayment || secondsLeft === 0}
               className="py-2.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-40 text-white font-bold text-xs shadow-md transition-all flex items-center gap-1.5"
             >
-              <Lock className="w-3.5 h-3.5" /> {isOpeningRazorpay ? 'Opening...' : `Pay ${formatPaise(amountPaise)}`}
+              <Lock className="w-3.5 h-3.5" /> {isConfirmingPayment ? 'Confirming...' : isOpeningRazorpay ? 'Opening...' : `Pay ${formatPaise(amountPaise)}`}
             </button>
-          )}
+          ) : null}
         </div>
       )}
     </div>
