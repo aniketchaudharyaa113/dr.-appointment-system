@@ -243,6 +243,8 @@ services:
       dockerfile: infra/nginx/Dockerfile
     container_name: medibook-nginx
     restart: unless-stopped
+    environment:
+      MINIO_PUBLIC_URL: ${MINIO_PUBLIC_URL:-http://localhost:9000}
     ports:
       - "80:80"
     depends_on:
