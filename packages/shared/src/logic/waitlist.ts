@@ -1,3 +1,4 @@
+import { ACTIVE_SLOT_STATUSES } from '../constants';
 import {
   buildSlotHoldKey,
   getClinicTimezone,
@@ -72,7 +73,7 @@ export async function offerCancelledSlotToNextShared(
       where: {
         doctorId,
         slotTime: slotDateObj,
-        status: { in: ['HELD', 'PENDING_PAYMENT', 'CONFIRMED', 'IN_PROGRESS'] },
+        status: { in: [...ACTIVE_SLOT_STATUSES] },
       },
       select: { id: true },
     });

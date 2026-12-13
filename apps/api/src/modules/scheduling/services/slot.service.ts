@@ -1,4 +1,5 @@
 import { Injectable, BadRequestException, NotFoundException, Inject } from '@nestjs/common';
+import { ACTIVE_SLOT_STATUSES } from '@medibook/shared';
 import { PrismaService } from '../../platform/database/prisma.service';
 import { RedisService } from '../../platform/redis/redis.service';
 import {
@@ -71,7 +72,7 @@ export class SlotService {
       where: {
         doctorId,
         slotTime: { gte: startOfDay, lte: endOfDay },
-        status: { in: ['PENDING_PAYMENT', 'CONFIRMED'] },
+        status: { in: [...ACTIVE_SLOT_STATUSES] },
       },
       select: { slotTime: true },
     });

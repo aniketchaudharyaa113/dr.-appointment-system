@@ -15,6 +15,12 @@ export const APPOINTMENT_STATUSES = [
   'REFUNDED',
 ] as const;
 
+export const ACTIVE_SLOT_STATUSES = [
+  'PENDING_PAYMENT',
+  'CONFIRMED',
+  'IN_PROGRESS',
+] as const;
+
 export const PAYMENT_STATUSES = [
   'INITIATED',
   'PENDING',

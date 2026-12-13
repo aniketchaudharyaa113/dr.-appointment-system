@@ -325,4 +325,91 @@ describe('Slice 1: Real Postgres & Redis Booking, Holds, Concurrency & IST Timez
     expect(apptB.bookingRef).toBe(`MB-${compactDate}-002`);
     expect(apptA.bookingRef).not.toBe(apptB.bookingRef);
   });
+
+  it('P0-2: keeps IN_PROGRESS visits inside idx_appointments_doctor_slot_active, slot API, and leave guard', async () => {
+    const { doctor, user: docUser } = await seedVerifiedDoctor(ctx.prisma);
+    const patientA = await seedPatient(ctx.prisma, 'p02-a');
+    const patientB = await seedPatient(ctx.prisma, 'p02-b');
+
+    const dateStr = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toLocaleDateString(
+      'en-CA',
+      { timeZone: 'Asia/Kolkata' },
+    );
+    const slotDate = istWallClockToUtcDate(dateStr, '10:00');
+    const slotIso = slotDate.toISOString();
+
+    const appt = await ctx.prisma.appointment.create({
+      data: {
+        doctorId: doctor.id,
+        patientId: patientA.id,
+        slotTime: slotDate,
+        status: 'IN_PROGRESS',
+        bookingRef: `MB-P02-${Date.now().toString().slice(-6)}`,
+      },
+    });
+
+    await ctx.prisma.consultationSession.create({
+      data: {
+        appointmentId: appt.id,
+        roomName: `consult-${appt.id}`,
+        status: 'LIVE',
+        startedAt: new Date(),
+      },
+    });
+
+    // 1. DB partial unique index blocks duplicate active insert on IN_PROGRESS slot
+    await expect(
+      ctx.prisma.appointment.create({
+        data: {
+          doctorId: doctor.id,
+          patientId: patientB.id,
+          slotTime: slotDate,
+          status: 'PENDING_PAYMENT',
+          bookingRef: `MB-P02-DUP-${Date.now().toString().slice(-4)}`,
+        },
+      }),
+    ).rejects.toThrow();
+
+    // 2. HTTP hold attempt rejects with 409 Conflict
+    const holdRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/appointments/hold',
+      headers: { authorization: `Bearer ${signJwtForUser(patientB)}` },
+      payload: { doctorId: doctor.id, slotTime: slotIso },
+    });
+    expect(holdRes.statusCode).toBe(409);
+
+    // 3. Slot listing marks the IN_PROGRESS slot as booked and unavailable
+    const slotsRes = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/doctors/${doctor.id}/slots?date=${dateStr}`,
+    });
+    expect(slotsRes.statusCode).toBe(200);
+    const matchedSlot = (slotsRes.json() as Array<{ slotTime: string; isBooked: boolean; isAvailable: boolean }>).find(
+      (s) => s.slotTime === slotIso,
+    );
+    expect(matchedSlot).toBeDefined();
+    expect(matchedSlot!.isBooked).toBe(true);
+    expect(matchedSlot!.isAvailable).toBe(false);
+
+    // 4. Leave preview includes IN_PROGRESS visit; applyLeave returns 409 while LIVE
+    const docToken = signJwtForUser(docUser);
+    const previewRes = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/doctors/${doctor.id}/leaves/preview`,
+      headers: { authorization: `Bearer ${docToken}` },
+      payload: { startDate: dateStr, endDate: dateStr },
+    });
+    expect(previewRes.statusCode).toBe(201);
+    expect(previewRes.json().affectedCount).toBe(1);
+    expect(previewRes.json().appointments[0].status).toBe('IN_PROGRESS');
+
+    const leaveRes = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/doctors/${doctor.id}/leaves`,
+      headers: { authorization: `Bearer ${docToken}` },
+      payload: { startDate: dateStr, endDate: dateStr, reason: 'Emergency' },
+    });
+    expect(leaveRes.statusCode).toBe(409);
+  });
 });

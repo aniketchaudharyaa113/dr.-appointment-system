@@ -10,6 +10,7 @@ import { RedisService } from '../../platform/redis/redis.service';
 import { BookingService } from './booking.service';
 import { getIstDateString } from '../../../common/utils/ist-time';
 import {
+  ACTIVE_SLOT_STATUSES,
   ConsultationMode,
   offerCancelledSlotToNextShared,
 } from '@medibook/shared';
@@ -52,7 +53,7 @@ export class WaitlistService {
         where: {
           doctorId,
           slotTime: new Date(slotTime),
-          status: { in: ['CONFIRMED', 'PENDING_PAYMENT', 'HELD'] },
+          status: { in: [...ACTIVE_SLOT_STATUSES] },
         },
       });
       const hold = await this.redis.getSlotHold(doctorId, slotTime);

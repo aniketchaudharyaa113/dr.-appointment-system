@@ -6,10 +6,13 @@ import {
   ConflictException,
   Inject,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { ACTIVE_SLOT_STATUSES } from '@medibook/shared';
 import { PrismaService } from '../../platform/database/prisma.service';
 import { AuditService } from '../../platform/audit/audit.service';
 import { RefundPolicyService } from '../../payments/services/refund-policy.service';
 import { getIstDayBoundsUtc, getIstDateString } from '../../../common/utils/ist-time';
+import { AppointmentStatus, assertAppointmentTransition } from '../appointment-state';
 
 @Injectable()
 export class LeaveService {
@@ -78,7 +81,7 @@ export class LeaveService {
       where: {
         doctorId,
         slotTime: { gte: startDate, lte: endDate },
-        status: { in: ['PENDING_PAYMENT', 'CONFIRMED'] },
+        status: { in: [...ACTIVE_SLOT_STATUSES] },
       },
       include: {
         patient: { select: { id: true, name: true, email: true, phone: true } },
@@ -135,6 +138,34 @@ export class LeaveService {
         );
       }
 
+      const activeAppointments = await tx.$queryRaw<
+        Array<{
+          id: string;
+          patient_id: string;
+          slot_time: Date;
+          status: string;
+          session_id: string | null;
+          session_status: string | null;
+        }>
+      >`
+        SELECT a.id, a.patient_id, a.slot_time, a.status,
+               cs.id AS session_id, cs.status::text AS session_status
+        FROM appointments a
+        LEFT JOIN consultation_sessions cs ON cs.appointment_id = a.id
+        WHERE a.doctor_id = ${doctorId}::uuid
+          AND a.slot_time >= ${startDate}
+          AND a.slot_time <= ${endDate}
+          AND a.status::text IN (${Prisma.join([...ACTIVE_SLOT_STATUSES])})
+        FOR UPDATE OF a
+      `;
+
+      const liveAppt = activeAppointments.find((a) => a.session_status === 'LIVE');
+      if (liveAppt) {
+        throw new ConflictException(
+          'Cannot apply leave while a consultation session is LIVE. Please end active consultations first.',
+        );
+      }
+
       const leave = await tx.doctorLeave.create({
         data: {
           doctorId,
@@ -144,19 +175,8 @@ export class LeaveService {
         },
       });
 
-      const activeAppointments = await tx.$queryRaw<
-        Array<{ id: string; patient_id: string; slot_time: Date }>
-      >`
-        SELECT id, patient_id, slot_time
-        FROM appointments
-        WHERE doctor_id = ${doctorId}::uuid
-          AND slot_time >= ${startDate}
-          AND slot_time <= ${endDate}
-          AND status IN ('PENDING_PAYMENT', 'CONFIRMED')
-        FOR UPDATE
-      `;
-
       for (const appt of activeAppointments) {
+        assertAppointmentTransition(appt.status as AppointmentStatus, 'CANCELLED');
         await tx.appointment.update({
           where: { id: appt.id },
           data: {
@@ -164,6 +184,12 @@ export class LeaveService {
             cancellationReason: `Doctor on leave: ${reason}`,
           },
         });
+        if (appt.session_id && appt.session_status !== 'ENDED') {
+          await tx.consultationSession.update({
+            where: { id: appt.session_id },
+            data: { status: 'ENDED', endedAt: new Date() },
+          });
+        }
 
         await tx.outboxEvent.create({
           data: {

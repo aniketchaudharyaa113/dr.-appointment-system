@@ -16,6 +16,7 @@ import { AuditService } from '../../platform/audit/audit.service';
 import { RealtimeService } from '../../platform/realtime/realtime.service';
 import { RefundPolicyService } from '../../payments/services/refund-policy.service';
 import {
+  ACTIVE_SLOT_STATUSES,
   ConsultationMode,
   MyAppointmentsQuery,
   DEFAULT_PLATFORM_COMMISSION_BPS,
@@ -86,7 +87,7 @@ export class BookingService {
       where: {
         doctorId,
         slotTime: slotDate,
-        status: { in: ['PENDING_PAYMENT', 'CONFIRMED'] },
+        status: { in: [...ACTIVE_SLOT_STATUSES] },
       },
     });
     if (existing) {
