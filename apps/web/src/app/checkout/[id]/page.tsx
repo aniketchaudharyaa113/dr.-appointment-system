@@ -17,7 +17,6 @@ import {
   ShieldCheck,
   Clock,
   ArrowLeft,
-  Sparkles,
   Lock,
   AlertCircle,
 } from 'lucide-react';
