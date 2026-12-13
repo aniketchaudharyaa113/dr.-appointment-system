@@ -5,6 +5,7 @@ import { useRouter, usePathname } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { ShieldAlert, Loader2, ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
+import { buttonClasses } from '@/components/ui/button';
 
 interface RoleGuardProps {
   allowedRoles: Array<'PATIENT' | 'DOCTOR' | 'ADMIN' | 'DRIVER'>;
@@ -25,7 +26,7 @@ export function RoleGuard({ allowedRoles, children }: RoleGuardProps) {
   if (isLoading) {
     return (
       <div className="min-h-[60vh] flex flex-col items-center justify-center p-6 text-center space-y-4">
-        <Loader2 className="w-8 h-8 animate-spin text-teal-600" />
+        <Loader2 className="w-8 h-8 animate-spin text-[#14533C] dark:text-emerald-400" />
         <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">
           Verifying security clearance...
         </p>
@@ -48,19 +49,19 @@ export function RoleGuard({ allowedRoles, children }: RoleGuardProps) {
             Access Restricted
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-400">
-            This portal is reserved for {allowedRoles.join(' or ')} accounts. You are currently signed in as a <span className="font-semibold text-teal-600">{user.role}</span>.
+            This portal is reserved for {allowedRoles.join(' or ')} accounts. You are currently signed in as a <span className="font-semibold text-[#14533C] dark:text-emerald-400">{user.role}</span>.
           </p>
         </div>
         <div className="flex flex-col gap-2 pt-2">
           <Link
             href="/"
-            className="w-full py-2.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold text-xs transition-colors flex items-center justify-center gap-2"
+            className={buttonClasses({ variant: 'primary', size: 'md', className: 'w-full' })}
           >
             <ArrowLeft className="w-4 h-4" /> Return to Homepage
           </Link>
           <Link
             href="/auth/login"
-            className="w-full py-2.5 px-4 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold text-xs transition-colors"
+            className={buttonClasses({ variant: 'secondary', size: 'md', className: 'w-full' })}
           >
             Switch Account
           </Link>
