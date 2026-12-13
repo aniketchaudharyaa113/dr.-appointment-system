@@ -9,6 +9,7 @@ import {
   setAuthToken,
   setCurrentUser,
   refreshAccessToken,
+  refreshAccessTokenDetailed,
   type UserSession,
 } from './api';
 import { disconnectAllSockets } from './socket-registry';
@@ -70,17 +71,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      const token = await refreshAccessToken();
+      const { token, outcome } = await refreshAccessTokenDetailed();
       if (token) {
         setAuthToken(token);
         await fetchUserProfile();
-      } else {
+      } else if (outcome === 'unauthenticated') {
         setUser(null);
         setCurrentUser(null);
       }
     } catch {
-      setUser(null);
-      setCurrentUser(null);
+      // Preserve existing user state on unexpected transient error
     }
   }, [fetchUserProfile]);
 

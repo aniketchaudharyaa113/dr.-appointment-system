@@ -250,4 +250,53 @@ describe('Web fetchApi & Single-flight token refresh', () => {
       setCurrentUser(null);
     }
   });
+
+  it('P1-9: fetchApi keeps session and throws retryable error on refresh network failure instead of redirecting', async () => {
+    const originalFetch = global.fetch;
+    const originalWindow = (globalThis as any).window;
+    const mockLocation = { pathname: '/appointments', search: '', href: '' };
+    (globalThis as any).window = {
+      location: mockLocation,
+      dispatchEvent: () => true,
+    };
+
+    try {
+      setCurrentUser({
+        id: 'u-p19',
+        name: 'Patient P19',
+        email: 'p19@medibook.test',
+        role: 'PATIENT',
+        token: 'expired-access-tok',
+      });
+
+      global.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/auth/refresh')) {
+          throw new TypeError('Network unreachable');
+        }
+        return new Response(null, { status: 401 });
+      }) as any;
+
+      await assert.rejects(
+        () => fetchApi('/appointments'),
+        /Temporary network error while refreshing session/,
+      );
+      assert.strictEqual(mockLocation.href, '', 'Must NOT redirect to /auth/login on transient network blip');
+      assert.strictEqual(getCurrentUser()?.id, 'u-p19', 'Must preserve user session on transient network blip');
+
+      // Contrast: 401 from /auth/refresh DOES clear session and trigger login redirect
+      global.fetch = (async () => new Response(null, { status: 401 })) as any;
+      await assert.rejects(() => fetchApi('/appointments'));
+      assert.strictEqual(getCurrentUser(), null);
+      assert.strictEqual(mockLocation.href, '/auth/login?redirect=%2Fappointments');
+    } finally {
+      global.fetch = originalFetch;
+      if (originalWindow === undefined) {
+        delete (globalThis as any).window;
+      } else {
+        (globalThis as any).window = originalWindow;
+      }
+      setCurrentUser(null);
+    }
+  });
 });

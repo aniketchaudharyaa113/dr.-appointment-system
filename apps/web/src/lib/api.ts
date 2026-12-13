@@ -35,14 +35,19 @@ export function setCurrentUser(user: UserSession | null) {
   }
 }
 
-let inFlightRefresh: Promise<string | null> | null = null;
+export type RefreshResult = {
+  token: string | null;
+  outcome: 'ok' | 'unauthenticated' | 'transient_error';
+};
 
-export async function refreshAccessToken(): Promise<string | null> {
+let inFlightRefresh: Promise<RefreshResult> | null = null;
+
+export async function refreshAccessTokenDetailed(): Promise<RefreshResult> {
   if (inFlightRefresh) {
     return inFlightRefresh;
   }
 
-  inFlightRefresh = (async () => {
+  inFlightRefresh = (async (): Promise<RefreshResult> => {
     try {
       const refreshRes = await fetch(`${API_URL}/auth/refresh`, {
         method: 'POST',
@@ -55,8 +60,9 @@ export async function refreshAccessToken(): Promise<string | null> {
         if (refreshRes.status === 401 || refreshRes.status === 403) {
           setAuthToken(null);
           setCurrentUser(null);
+          return { token: null, outcome: 'unauthenticated' };
         }
-        return null;
+        return { token: null, outcome: 'transient_error' };
       }
 
       const refreshed = await refreshRes.json();
@@ -67,20 +73,26 @@ export async function refreshAccessToken(): Promise<string | null> {
         if (cur) {
           setCurrentUser({ ...cur, token: newToken });
         }
-      } else {
-        setAuthToken(null);
-        setCurrentUser(null);
+        return { token: newToken, outcome: 'ok' };
       }
-      return newToken;
+
+      setAuthToken(null);
+      setCurrentUser(null);
+      return { token: null, outcome: 'unauthenticated' };
     } catch {
       // Preserve in-memory session state on transient network errors so offline blips don't force logout
-      return null;
+      return { token: null, outcome: 'transient_error' };
     } finally {
       inFlightRefresh = null;
     }
   })();
 
   return inFlightRefresh;
+}
+
+export async function refreshAccessToken(): Promise<string | null> {
+  const { token } = await refreshAccessTokenDetailed();
+  return token;
 }
 
 function formatApiErrorDetails(details: unknown): string | null {
@@ -129,7 +141,7 @@ export async function fetchApi<T = any>(
     !normalized.startsWith('/auth/refresh')
   ) {
     // Single-flight refresh queue
-    const refreshedToken = await refreshAccessToken();
+    const { token: refreshedToken, outcome } = await refreshAccessTokenDetailed();
     if (refreshedToken) {
       headers.set('Authorization', `Bearer ${refreshedToken}`);
       const retryRes = await fetch(`${API_URL}${normalized}`, {
@@ -145,11 +157,17 @@ export async function fetchApi<T = any>(
         return text ? (JSON.parse(text) as T) : (undefined as T);
       }
       res = retryRes;
-    } else {
-      if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/auth/login') && !window.location.pathname.startsWith('/login')) {
+    } else if (outcome === 'unauthenticated') {
+      if (
+        typeof window !== 'undefined' &&
+        !window.location.pathname.startsWith('/auth/login') &&
+        !window.location.pathname.startsWith('/login')
+      ) {
         const currentPath = window.location.pathname + window.location.search;
         window.location.href = `/auth/login?redirect=${encodeURIComponent(currentPath)}`;
       }
+    } else {
+      throw new Error('Temporary network error while refreshing session. Please retry.');
     }
   }
 
