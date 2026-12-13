@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { fetchApi, getAuthToken, uploadAndVerifyConsultationAttachment } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
+import { resolveAuthViewState } from '@/lib/auth-gate';
 import { registerSocket } from '@/lib/socket-registry';
 import { ClientTime } from '@/components/client-time';
 import { VitalsLabsPanel } from '@/components/clinical/vitals-labs-panel';
@@ -71,7 +72,11 @@ export default function ConsultationRoomPage() {
   const appointmentId = params?.id as string;
   const initialTab = searchParams.get('tab') || 'video';
 
-  const { user: currentUser } = useAuth();
+  const { user: currentUser, isLoading: isAuthLoading } = useAuth();
+  const authViewState = resolveAuthViewState({
+    isAuthLoading,
+    isAuthenticated: Boolean(currentUser?.token),
+  });
   const toast = useToast();
   const isDoctor = currentUser?.role === 'DOCTOR';
 
@@ -565,7 +570,15 @@ export default function ConsultationRoomPage() {
     },
   });
 
-  if (!currentUser?.token) {
+  if (authViewState === 'loading') {
+    return (
+      <div className="max-w-2xl mx-auto px-4 py-16 text-center text-sm text-slate-500">
+        Verifying your consultation session...
+      </div>
+    );
+  }
+
+  if (authViewState === 'unauthenticated') {
     return (
       <div className="max-w-2xl mx-auto px-4 py-16 text-center space-y-4">
         <AlertCircle className="w-10 h-10 text-teal-600 mx-auto" />

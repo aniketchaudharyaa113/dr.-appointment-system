@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { fetchApi, getAuthToken } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
+import { resolveAuthViewState } from '@/lib/auth-gate';
 import { registerSocket } from '@/lib/socket-registry';
 import { EmergencyMap } from '@/components/emergency-map';
 
@@ -62,7 +63,11 @@ interface AmbulanceTrip {
 
 export default function EmergencyPage() {
   const queryClient = useQueryClient();
-  const { user } = useAuth();
+  const { user, isLoading: isAuthLoading } = useAuth();
+  const authViewState = resolveAuthViewState({
+    isAuthLoading,
+    isAuthenticated: Boolean(user),
+  });
   const [pickupLat, setPickupLat] = useState(22.5512);
   const [pickupLng, setPickupLng] = useState(88.3524);
   const [pickupAddress, setPickupAddress] = useState(
@@ -77,7 +82,7 @@ export default function EmergencyPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [gpsStatus, setGpsStatus] = useState<'locating' | 'ready' | 'denied' | 'timeout'>('locating');
 
-  const hasSession = Boolean(user);
+  const hasSession = authViewState === 'authenticated';
 
   useEffect(() => {
     if (typeof window !== 'undefined' && navigator.geolocation) {
@@ -450,7 +455,11 @@ export default function EmergencyPage() {
                   </p>
                 )}
 
-                {hasSession ? (
+                {authViewState === 'loading' ? (
+                  <div className="w-full py-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-center text-xs font-semibold text-slate-500 animate-pulse">
+                    Checking session...
+                  </div>
+                ) : hasSession ? (
                   <button
                     onClick={() => dispatchMutation.mutate()}
                     disabled={dispatchMutation.isPending}
@@ -462,7 +471,7 @@ export default function EmergencyPage() {
                   </button>
                 ) : (
                   <Link
-                    href="/auth/login"
+                    href="/auth/login?redirect=/emergency"
                     className="block w-full text-center py-3.5 bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl shadow-lg transition-all text-sm"
                   >
                     Sign In to Dispatch Ambulance

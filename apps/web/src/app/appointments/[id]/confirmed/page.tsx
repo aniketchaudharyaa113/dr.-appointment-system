@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { fetchApi, formatIstDateTime } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
+import { resolveAuthViewState } from '@/lib/auth-gate';
 import { formatPaise } from '@/lib/utils';
 import {
   CheckCircle2,
@@ -36,12 +37,41 @@ export default function BookingConfirmedPage() {
   const params = useParams();
   const appointmentId = params?.id as string;
   const { user, isLoading: isAuthLoading } = useAuth();
+  const authViewState = resolveAuthViewState({
+    isAuthLoading,
+    isAuthenticated: Boolean(user),
+  });
 
   const { data: appt, isLoading, isError } = useQuery<ConfirmedAppointment>({
     queryKey: ['appointment', appointmentId],
     queryFn: () => fetchApi<ConfirmedAppointment>(`/appointments/${appointmentId}`),
-    enabled: !!appointmentId && !isAuthLoading && Boolean(user),
+    enabled: !!appointmentId && authViewState === 'authenticated',
   });
+
+  if (authViewState === 'loading') {
+    return (
+      <div className="max-w-3xl mx-auto px-4 py-16 text-center text-sm text-slate-500">
+        Verifying your session...
+      </div>
+    );
+  }
+
+  if (authViewState === 'unauthenticated') {
+    return (
+      <div className="max-w-2xl mx-auto px-4 py-16 text-center space-y-4">
+        <AlertCircle className="w-10 h-10 text-teal-600 mx-auto" />
+        <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+          Sign In to View Booking Confirmation
+        </h1>
+        <Link
+          href={`/auth/login?redirect=${encodeURIComponent(`/appointments/${appointmentId}/confirmed`)}`}
+          className="inline-block px-5 py-2.5 rounded-xl bg-teal-600 text-white text-xs font-bold"
+        >
+          Sign In
+        </Link>
+      </div>
+    );
+  }
 
   if (isLoading) {
     return (

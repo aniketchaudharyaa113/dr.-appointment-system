@@ -95,7 +95,7 @@ const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 
 export default function DoctorDashboardPage() {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const { user } = useAuth();
+  const { user, isLoading: isAuthLoading } = useAuth();
   const isDoctorUser = user?.role === 'DOCTOR';
   const [activeTab, setActiveTab] = useState<'queue' | 'availability' | 'earnings'>('queue');
 
@@ -127,7 +127,7 @@ export default function DoctorDashboardPage() {
   const { data, isLoading, error } = useQuery<DoctorDashboardData>({
     queryKey: ['doctor-dashboard'],
     queryFn: () => fetchApi('/doctors/me/dashboard'),
-    enabled: isDoctorUser,
+    enabled: !isAuthLoading && isDoctorUser,
   });
 
   const { data: profile } = useQuery<DoctorProfileData>({

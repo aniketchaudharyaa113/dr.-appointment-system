@@ -7,6 +7,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useI18n } from '@/lib/i18n';
 import { fetchApi } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
+import { resolveAuthViewState } from '@/lib/auth-gate';
 import { ClientTime } from '@/components/client-time';
 import { formatPaise } from '@/lib/utils';
 import {
@@ -65,6 +66,10 @@ function loadRazorpayScript(): Promise<boolean> {
 export default function CheckoutPage() {
   const { t } = useI18n();
   const { user, isLoading: isAuthLoading } = useAuth();
+  const authViewState = resolveAuthViewState({
+    isAuthLoading,
+    isAuthenticated: Boolean(user),
+  });
   const params = useParams();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -297,6 +302,34 @@ export default function CheckoutPage() {
     const secs = s % 60;
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
+
+  if (authViewState === 'loading') {
+    return (
+      <div className="max-w-4xl mx-auto px-4 py-12 text-center text-sm text-slate-500">
+        Restoring your checkout session...
+      </div>
+    );
+  }
+
+  if (authViewState === 'unauthenticated') {
+    return (
+      <div className="max-w-2xl mx-auto px-4 py-16 text-center space-y-4">
+        <Lock className="w-10 h-10 text-teal-600 mx-auto" />
+        <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+          Sign In Required for Checkout
+        </h1>
+        <p className="text-xs sm:text-sm text-slate-500">
+          Please sign in to complete payment and confirm your reservation.
+        </p>
+        <Link
+          href={`/auth/login?redirect=${encodeURIComponent(`/checkout/${appointmentId}`)}`}
+          className="inline-block px-5 py-2.5 rounded-xl bg-teal-600 text-white text-xs font-bold"
+        >
+          Sign In
+        </Link>
+      </div>
+    );
+  }
 
   if (apptQuery.isLoading) {
     return (

@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { fetchApi } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
+import { resolveAuthViewState } from '@/lib/auth-gate';
 import { ClientTime } from '@/components/client-time';
 import { formatPaise } from '@/lib/utils';
 
@@ -74,7 +75,11 @@ export default function MyAppointmentsPage() {
     else if (!reviewModalApt && d.open) d.close();
   }, [reviewModalApt]);
 
-  const { user } = useAuth();
+  const { user, isLoading: isAuthLoading } = useAuth();
+  const authViewState = resolveAuthViewState({
+    isAuthLoading,
+    isAuthenticated: Boolean(user),
+  });
 
   const { data: appointmentData, isLoading, isError, error } = useQuery<{
     items: AppointmentItem[];
@@ -95,7 +100,7 @@ export default function MyAppointmentsPage() {
       }
       return res;
     },
-    enabled: Boolean(user),
+    enabled: authViewState === 'authenticated',
   });
 
   const appointments = appointmentData?.items || [];
@@ -149,7 +154,17 @@ export default function MyAppointmentsPage() {
     ['COMPLETED', 'CANCELLED', 'REFUNDED', 'NO_SHOW'].includes(a.status),
   );
 
-  if (!user) {
+  if (authViewState === 'loading') {
+    return (
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-4">
+        <div className="h-8 w-56 rounded-xl bg-slate-200 dark:bg-slate-800 animate-pulse" />
+        <div className="h-24 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 animate-pulse" />
+        <div className="h-24 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 animate-pulse" />
+      </div>
+    );
+  }
+
+  if (authViewState === 'unauthenticated') {
     return (
       <div className="max-w-3xl mx-auto px-4 py-16 text-center space-y-4">
         <Calendar className="w-10 h-10 text-teal-600 mx-auto" />
