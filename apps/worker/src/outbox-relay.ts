@@ -11,9 +11,10 @@ export interface OutboxRow {
 }
 
 /**
- * Polls pending outbox events with FOR UPDATE SKIP LOCKED, publishes each to BullMQ
- * with jobId = event.id (for idempotent deduplication), and marks it PUBLISHED inside
- * the same DB transaction so Redis outages leave events PENDING for subsequent retries.
+ * Polls pending outbox events with FOR UPDATE SKIP LOCKED, marks the claimed batch
+ * PUBLISHED inside the DB transaction so concurrent relays skip it, and publishes
+ * to BullMQ strictly AFTER the transaction commits. If BullMQ enqueue fails after
+ * commit, any un-enqueued rows are reverted to PENDING for retry.
  */
 export async function pollAndPublishOutbox(
   prisma: PrismaClient,
@@ -29,8 +30,9 @@ export async function pollAndPublishOutbox(
   const maxAttempts = options.maxAttempts ?? 3;
   const backoffDelayMs = options.backoffDelayMs ?? 500;
 
-  return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-    const rows = await tx.$queryRaw<OutboxRow[]>`
+  // Phase 1: Claim PENDING rows and transition to PUBLISHED strictly inside DB tx.
+  const rows = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const selected = await tx.$queryRaw<OutboxRow[]>`
       SELECT id, aggregate_type, aggregate_id, event_type, payload
       FROM outbox_events
       WHERE status = 'PENDING'
@@ -39,12 +41,28 @@ export async function pollAndPublishOutbox(
       FOR UPDATE SKIP LOCKED
     `;
 
-    if (rows.length === 0) {
-      return 0;
+    if (selected.length === 0) {
+      return [];
     }
 
-    let published = 0;
+    const ids = selected.map((r) => r.id);
+    await tx.$executeRaw`
+      UPDATE outbox_events
+      SET status = 'PUBLISHED', processed_at = NOW()
+      WHERE id::text IN (${Prisma.join(ids)})
+    `;
 
+    return selected;
+  });
+
+  if (rows.length === 0) {
+    return 0;
+  }
+
+  // Phase 2: Publish to BullMQ strictly AFTER the DB transaction has committed
+  // so rolled-back transactions never leave orphaned jobs colliding on jobId.
+  let published = 0;
+  try {
     for (const row of rows) {
       await outboxQueue.add(
         row.event_type,
@@ -66,17 +84,28 @@ export async function pollAndPublishOutbox(
           removeOnFail: false,
         },
       );
-
-      await tx.$executeRaw`
-        UPDATE outbox_events
-        SET status = 'PUBLISHED', processed_at = NOW()
-        WHERE id = ${row.id}::uuid
-      `;
-
       published++;
     }
+  } catch (err) {
+    const unpublishedIds = rows.slice(published).map((r) => r.id);
+    if (unpublishedIds.length > 0) {
+      try {
+        await prisma.$executeRaw`
+          UPDATE outbox_events
+          SET status = 'PENDING', processed_at = NULL
+          WHERE id::text IN (${Prisma.join(unpublishedIds)})
+            AND status = 'PUBLISHED'
+        `;
+      } catch (revertErr) {
+        logger.error(
+          { revertErr, unpublishedIds },
+          'Failed to revert un-enqueued outbox events back to PENDING',
+        );
+      }
+    }
+    throw err;
+  }
 
-    logger.info({ published }, 'Published outbox batch to BullMQ');
-    return published;
-  });
+  logger.info({ published }, 'Published outbox batch to BullMQ');
+  return published;
 }

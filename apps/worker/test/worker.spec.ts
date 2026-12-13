@@ -527,7 +527,12 @@ describe('Slice 2: Real Outbox Relay, BullMQ Workers, Mailpit, Reminders, Crash 
     try {
       await expect(
         (engine as any).processExpiryJob({ data: { expiryMinutes: 15, retentionDays: 14 } }),
-      ).resolves.toBeDefined();
+      ).rejects.toThrow(/Simulated waitlist query outage/);
+
+      expect(engine.getExpiryMetrics()).toEqual({
+        total: 1,
+        byStep: { expire_waitlist: 1 },
+      });
 
       const tokenStillExists = await prisma.refreshToken.findUnique({ where: { id: expiredToken.id } });
       expect(tokenStillExists).toBeNull();
@@ -538,6 +543,31 @@ describe('Slice 2: Real Outbox Relay, BullMQ Workers, Mailpit, Reminders, Crash 
       (prisma as any).$queryRaw = origQueryRaw;
       await engine.close();
     }
+  });
+
+  it('P2: outbox relay publishes to BullMQ only after DB transaction commits (rollback never steals jobId)', async () => {
+    const { appt } = await seedAppointment(48);
+    const outbox = await prisma.outboxEvent.create({
+      data: {
+        aggregateType: 'APPOINTMENT',
+        aggregateId: appt.id,
+        eventType: 'APPOINTMENT_CONFIRMED',
+        payload: { appointmentId: appt.id },
+      },
+    });
+
+    const addStatusesSeen: string[] = [];
+    const fakeQueue = {
+      add: async (_name: string, _data: any) => {
+        // Query outside any tx: must already see PUBLISHED committed in Postgres!
+        const rowNow = await prisma.outboxEvent.findUnique({ where: { id: outbox.id } });
+        addStatusesSeen.push(rowNow?.status ?? 'MISSING');
+      },
+    } as unknown as Queue;
+
+    const count = await pollAndPublishOutbox(prisma, fakeQueue, logger, { batchSize: 10 });
+    expect(count).toBe(1);
+    expect(addStatusesSeen).toEqual(['PUBLISHED']);
   });
 
   it('P1-14: keeps IN_FLIGHT on timeout and reconciles existing provider refund via lookup before re-POSTing', async () => {

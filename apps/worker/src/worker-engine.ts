@@ -62,6 +62,7 @@ export class WorkerEngine {
   private readonly backoffDelayMs: number;
   private readonly refundExecutor: RefundExecutor;
   private readonly refundLookupExecutor: RefundLookupExecutor;
+  private readonly expiryStepErrors: Record<string, number> = {};
 
   constructor(private readonly opts: WorkerEngineOptions) {
     this.prisma = opts.prisma;
@@ -890,8 +891,21 @@ export class WorkerEngine {
     return { sent: true, kind };
   }
 
+  public getExpiryMetrics(): { total: number; byStep: Record<string, number> } {
+    const total = Object.values(this.expiryStepErrors).reduce((acc, n) => acc + n, 0);
+    return { total, byStep: { ...this.expiryStepErrors } };
+  }
+
+  private recordExpiryStepError(step: string, err: unknown, failures: string[]) {
+    this.expiryStepErrors[step] = (this.expiryStepErrors[step] ?? 0) + 1;
+    const message = err instanceof Error ? err.message : String(err);
+    this.logger.error({ err, step, totalStepErrors: this.expiryStepErrors[step] }, 'Expiry step failed');
+    failures.push(`${step}: ${message}`);
+  }
+
   private async processExpiryJob(job: Job) {
     const expiryMinutes = (job.data as any)?.expiryMinutes ?? 15;
+    const failures: string[] = [];
     let released: Awaited<ReturnType<typeof releaseExpiredPendingAppointmentsShared>> = [];
     try {
       released = await releaseExpiredPendingAppointmentsShared(
@@ -900,14 +914,14 @@ export class WorkerEngine {
         expiryMinutes,
       );
     } catch (err) {
-      this.logger.error({ err }, 'Expiry step failed: releaseExpiredPendingAppointmentsShared');
+      this.recordExpiryStepError('release_pending', err, failures);
     }
 
     // Sweep expired waitlist offers and cascade to next in line
     try {
       await expireWaitlistOffersShared(this.prisma, this.queueConnection);
     } catch (err) {
-      this.logger.error({ err }, 'Expiry step failed: expireWaitlistOffersShared');
+      this.recordExpiryStepError('expire_waitlist', err, failures);
     }
 
     // Clean up expired or old-revoked refresh tokens (> 7 days old)
@@ -922,7 +936,7 @@ export class WorkerEngine {
         },
       });
     } catch (err) {
-      this.logger.error({ err }, 'Expiry step failed: refreshToken cleanup');
+      this.recordExpiryStepError('refresh_token_cleanup', err, failures);
     }
 
     // Shared no-show sweep (handles patient-waited doctor-no-show auto-refund vs patient no-show)
@@ -936,7 +950,7 @@ export class WorkerEngine {
         await this.queueConnection.del(`cache:next_slot:${freed.doctorId}`);
       }
     } catch (err) {
-      this.logger.error({ err }, 'Expiry step failed: executeNoShowSweep');
+      this.recordExpiryStepError('no_show_sweep', err, failures);
     }
 
     // Outbox retention cleanup: purge PROCESSED events older than retentionDays (default 14 days)
@@ -944,7 +958,11 @@ export class WorkerEngine {
       const retentionDays = (job.data as any)?.retentionDays ?? 14;
       await this.purgeProcessedOutboxEvents(retentionDays);
     } catch (err) {
-      this.logger.error({ err }, 'Expiry step failed: purgeProcessedOutboxEvents');
+      this.recordExpiryStepError('outbox_purge', err, failures);
+    }
+
+    if (failures.length > 0) {
+      throw new Error(`Expiry sweep completed with step failure(s): ${failures.join('; ')}`);
     }
 
     return {

@@ -65,6 +65,7 @@ async function bootstrap() {
         engine.outboxQueue.getJobCounts(),
         engine.dlqQueue.getJobCounts(),
       ]);
+      const expiryMetrics = engine.getExpiryMetrics();
       const lines = [
         '# HELP medibook_worker_outbox_waiting Outbox jobs waiting in BullMQ',
         '# TYPE medibook_worker_outbox_waiting gauge',
@@ -75,6 +76,9 @@ async function bootstrap() {
         '# HELP medibook_worker_dlq_size Current DLQ backlog size',
         '# TYPE medibook_worker_dlq_size gauge',
         `medibook_worker_dlq_size ${dlqCounts.waiting ?? 0}`,
+        '# HELP medibook_worker_expiry_step_errors_total Total failed steps inside worker expiry sweep',
+        '# TYPE medibook_worker_expiry_step_errors_total counter',
+        `medibook_worker_expiry_step_errors_total ${expiryMetrics.total}`,
       ].join('\n');
       res.writeHead(200, { 'Content-Type': 'text/plain; version=0.0.4' });
       res.end(lines + '\n');
