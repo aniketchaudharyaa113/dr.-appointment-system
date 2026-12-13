@@ -3,9 +3,10 @@
 import React, { useState, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { useQuery } from '@tanstack/react-query';
+import { fetchApi } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
 import { gsap, useGSAP, isReducedMotion } from '@/lib/gsap';
-import { AnimatedCounter } from '@/components/gsap/animated-counter';
 import { HeroOrbitalHub } from '@/components/home/hero-orbital-hub';
 import { ServicesShowcase } from '@/components/home/services-showcase';
 import {
@@ -16,14 +17,17 @@ import {
 } from '@/components/home/landing-sections';
 import {
   Search,
-  MapPin,
   Stethoscope,
   Heart,
   Baby,
   Sparkles,
   Brain,
   Ambulance,
+  ShieldCheck,
+  Video,
+  Clock,
 } from 'lucide-react';
+import { buttonClasses } from '@/components/ui/button';
 
 const SEARCH_TABS = [
   { id: 'All', label: 'All', icon: Search, specialty: '' },
@@ -42,6 +46,14 @@ export default function HomePage() {
 
   const pageRef = useRef<HTMLDivElement>(null);
   const heroLeftRef = useRef<HTMLDivElement>(null);
+
+  const doctorsCountQuery = useQuery<{ pagination?: { total?: number } }>({
+    queryKey: ['home-doctors-count'],
+    queryFn: () => fetchApi('/doctors?limit=1'),
+    staleTime: 60_000,
+    retry: false,
+  });
+  const liveDoctorTotal = doctorsCountQuery.data?.pagination?.total;
 
   useGSAP(
     () => {
@@ -148,43 +160,38 @@ export default function HomePage() {
                     />
                   </div>
                   <div className="flex items-center justify-end gap-2 px-1">
-                    <Link
-                      href="/doctors"
-                      className="no-touch-target inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-semibold text-[#52637A] dark:text-slate-300 hover:text-emerald-700"
-                    >
-                      <MapPin className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
-                      <span>Kolkata</span>
-                    </Link>
                     <button
                       type="submit"
-                      className="no-touch-target px-5 py-2.5 rounded-xl bg-[#14533C] hover:bg-[#0F3F2D] text-white font-bold text-xs sm:text-sm shadow-sm transition-colors"
+                      className={buttonClasses({
+                        variant: 'primary',
+                        size: 'md',
+                        className: 'w-full sm:w-auto px-5',
+                      })}
                     >
-                      Search
+                      {t.hero.searchButton}
                     </button>
                   </div>
                 </form>
               </div>
 
-              {/* Clean Metric Strip (no heavy boxes) */}
-              <div className="hero-stagger space-y-2.5 pt-1">
-                <div className="flex flex-wrap items-center justify-center lg:justify-start gap-8 sm:gap-12">
-                  <div>
-                    <p className="font-display text-2xl sm:text-3xl font-extrabold text-[#132238] dark:text-white tabular-nums">
-                      <AnimatedCounter value={1200} suffix="+" />
-                    </p>
-                    <p className="text-xs text-[#52637A] dark:text-slate-400 font-medium">Verified Doctors</p>
+              {/* Honest Live Count & Clinical Facts (no fabricated metrics) */}
+              <div className="hero-stagger space-y-3 pt-1">
+                <div className="flex flex-wrap items-center justify-center lg:justify-start gap-4 sm:gap-8">
+                  <div className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#132238] dark:text-white">
+                    <ShieldCheck className="w-4 h-4 text-[#198754] shrink-0" aria-hidden="true" />
+                    <span>
+                      {typeof liveDoctorTotal === 'number' && liveDoctorTotal > 0
+                        ? `${liveDoctorTotal} ${t.hero.factVerified}`
+                        : t.hero.factVerified}
+                    </span>
                   </div>
-                  <div>
-                    <p className="font-display text-2xl sm:text-3xl font-extrabold text-[#132238] dark:text-white tabular-nums">
-                      <AnimatedCounter value={50} suffix="k+" />
-                    </p>
-                    <p className="text-xs text-[#52637A] dark:text-slate-400 font-medium">Consultations</p>
+                  <div className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#132238] dark:text-white">
+                    <Video className="w-4 h-4 text-[#198754] shrink-0" aria-hidden="true" />
+                    <span>{t.hero.factModes}</span>
                   </div>
-                  <div>
-                    <p className="font-display text-2xl sm:text-3xl font-extrabold text-[#132238] dark:text-white tabular-nums">
-                      <AnimatedCounter value={8} prefix="< " suffix=" min" />
-                    </p>
-                    <p className="text-xs text-[#52637A] dark:text-slate-400 font-medium">Avg EMS Arrival</p>
+                  <div className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#132238] dark:text-white">
+                    <Clock className="w-4 h-4 text-[#198754] shrink-0" aria-hidden="true" />
+                    <span>{t.hero.factResponse}</span>
                   </div>
                 </div>
 
@@ -195,7 +202,7 @@ export default function HomePage() {
                   </span>
                   <Link
                     href="/emergency"
-                    className="inline-flex items-center gap-1 font-bold text-rose-600 dark:text-rose-400 hover:underline"
+                    className="no-touch-target inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/60 font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-100 transition-colors"
                   >
                     <Ambulance className="w-3.5 h-3.5" aria-hidden="true" />
                     Emergency SOS (112)
