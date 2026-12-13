@@ -20,8 +20,8 @@ import {
   UserRole,
 } from '@medibook/shared';
 
-const DUMMY_PASSWORD_HASH =
-  '$argon2id$v=19$m=65536,t=3,p=1$c29tZXNhbHRzb21lc2FsdA$RdescudvJCsgt3ub+b+dWRWJTmaaJObG';
+export const DUMMY_PASSWORD_HASH =
+  '$argon2id$v=19$m=65536,t=3,p=1$VtH7Zas2cSUVKY3hfAbOWg$glK1xtFn/XM4o6TCcXkmJQar3qqn24/KcBt+9qjoQgQ';
 
 @Injectable()
 export class AuthService {

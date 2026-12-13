@@ -10,6 +10,7 @@ import {
   TestContext,
 } from './helpers/test-app';
 import { EnvSchema } from '../src/common/config/env.schema';
+import { DUMMY_PASSWORD_HASH } from '../src/modules/identity/auth.service';
 import { LoginRateLimitGuard } from '../src/modules/identity/rate-limit/login-rate-limit.guard';
 import { AmbulanceService } from '../src/modules/ambulance/services/ambulance.service';
 
@@ -426,5 +427,12 @@ describe('WS4: Auth, Privacy, Env & Ambulance Hardening (B5, B15, B20, B23)', ()
     const failCount = dbInserts.filter((r) => r.status === 'rejected').length;
     expect(okCount).toBe(1);
     expect(failCount).toBe(1);
+  });
+
+  it('P1-4: DUMMY_PASSWORD_HASH is a valid argon2id hash matching production params and does not throw', async () => {
+    expect(DUMMY_PASSWORD_HASH).toMatch(/^\$argon2id\$v=19\$m=65536,t=3,p=1\$/);
+    await expect(argon2.verify(DUMMY_PASSWORD_HASH, 'incorrect-password-123')).resolves.toBe(
+      false,
+    );
   });
 });
