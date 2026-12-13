@@ -310,4 +310,44 @@ describe('WS3: Scheduling, Locking, Waitlist, Timezone & BookingRef Integrity (B
     const wonOffers = [flexOfferA, flexOfferB].filter(Boolean);
     expect(wonOffers).toHaveLength(1);
   });
+
+  it('P1-7: releases idempotency lock in finally on failed bookAppointment so retries with the same key succeed', async () => {
+    const { doctor } = await seedVerifiedDoctor(ctx.prisma);
+    const patient = await seedPatient(ctx.prisma, 'p17-patient');
+    const dateStr = getIstDateString(new Date(Date.now() + 72 * 60 * 60 * 1000));
+    const slotIso = istWallClockToUtcDate(dateStr, '15:30').toISOString();
+
+    const hold = await bookingService.holdSlot(doctor.id, slotIso, patient.id);
+    const retryableIdemKey = `p17_${randomUUID()}`;
+
+    // 1. Failing bookAppointment (wrong hold token) throws ForbiddenException AND releases idem:lock
+    await expect(
+      bookingService.bookAppointment(
+        doctor.id,
+        slotIso,
+        patient.id,
+        'wrong-token-123',
+        'VIDEO',
+        undefined,
+        retryableIdemKey,
+      ),
+    ).rejects.toThrow();
+
+    const leakedLock = await ctx.redisClient.get(
+      `idem:lock:book:${patient.id}:${retryableIdemKey}`,
+    );
+    expect(leakedLock).toBeNull();
+
+    // 2. Immediate retry with valid holdToken & SAME idempotencyKey succeeds cleanly
+    const booked = await bookingService.bookAppointment(
+      doctor.id,
+      slotIso,
+      patient.id,
+      hold.holdToken,
+      'VIDEO',
+      undefined,
+      retryableIdemKey,
+    );
+    expect(booked.status).toBe('PENDING_PAYMENT');
+  });
 });
