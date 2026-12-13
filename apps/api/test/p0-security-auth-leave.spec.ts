@@ -169,7 +169,7 @@ describe('P0 Security: Registration Privilege Escalation & RBAC', () => {
     });
     expect(weakReg.statusCode).toBe(400);
 
-    // Register valid patient
+    // Register valid patient (no session issued until email verified)
     const reg = await ctx.app.inject({
       method: 'POST',
       url: '/api/auth/register',
@@ -181,8 +181,33 @@ describe('P0 Security: Registration Privilege Escalation & RBAC', () => {
       },
     });
     expect(reg.statusCode).toBe(201);
-    const { accessToken, user } = reg.json();
-    const refresh1 = (reg.headers['set-cookie'] as string).match(/refreshToken=([^;]+)/)?.[1]!;
+    expect(reg.json().accessToken).toBeUndefined();
+    expect(reg.headers['set-cookie']).toBeUndefined();
+
+    const outboxVerify = await ctx.prisma.outboxEvent.findFirst({
+      where: {
+        aggregateId: reg.json().user.id,
+        eventType: 'EMAIL_VERIFICATION_REQUESTED',
+      },
+    });
+    const verifyRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/auth/verify-email',
+      payload: { token: (outboxVerify!.payload as any).token },
+    });
+    expect(verifyRes.statusCode).toBe(200);
+
+    const loginRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: {
+        email: 'activecheck@medibook.test',
+        password: 'StrongPassword123!',
+      },
+    });
+    expect(loginRes.statusCode).toBe(200);
+    const { accessToken, user } = loginRes.json();
+    const refresh1 = (loginRes.headers['set-cookie'] as string).match(/refreshToken=([^;]+)/)?.[1]!;
 
     // Concurrent refresh: two requests with refresh1 -> one succeeds (200), one gets 401 within 10s grace window WITHOUT revoking refresh2
     const [r1, r2] = await Promise.all([

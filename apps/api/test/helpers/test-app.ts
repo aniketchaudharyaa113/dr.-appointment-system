@@ -85,6 +85,8 @@ export async function seedVerifiedDoctor(
       passwordHash,
       name: overrides.name || 'Dr. Subhash Chandra',
       role: 'DOCTOR',
+      emailVerified: true,
+      emailVerifiedAt: new Date(),
     },
   });
 
@@ -128,6 +130,8 @@ export async function seedPatient(
       passwordHash,
       name: 'Test Patient',
       role: 'PATIENT',
+      emailVerified: true,
+      emailVerifiedAt: new Date(),
     },
   });
 }
@@ -142,6 +146,8 @@ export async function seedAdmin(prisma: PrismaClient) {
       passwordHash,
       name: 'Test Admin',
       role: 'ADMIN',
+      emailVerified: true,
+      emailVerifiedAt: new Date(),
     },
   });
 }

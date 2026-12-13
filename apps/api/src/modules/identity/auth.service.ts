@@ -176,16 +176,6 @@ export class AuthService {
       throw err;
     }
 
-    const tokens = this.generateTokens(user);
-
-    await this.prisma.refreshToken.create({
-      data: {
-        userId: user.id,
-        tokenHash: tokens.hashedRefreshToken,
-        expiresAt: tokens.expiresAt,
-      },
-    });
-
     await this.audit.log({
       userId: user.id,
       action: 'USER_REGISTERED',
@@ -197,14 +187,15 @@ export class AuthService {
     });
 
     return {
+      pendingVerification: true,
+      newlyCreated: true,
+      message: 'Registration successful. Please verify your email address before signing in.',
       user: {
         id: user.id,
         email: user.email,
         name: user.name,
         role: user.role,
       },
-      accessToken: tokens.accessToken,
-      refreshToken: tokens.rawRefreshToken,
     };
   }
 
@@ -222,6 +213,16 @@ export class AuthService {
     const isValid = await this.verifyPassword(user.passwordHash, input.password);
     if (!isValid) {
       throw new UnauthorizedException('Invalid email or password');
+    }
+
+    if (!user.emailVerified) {
+      throw new ForbiddenException({
+        statusCode: 403,
+        error: 'Forbidden',
+        code: 'EMAIL_NOT_VERIFIED',
+        message: 'Please verify your email address before signing in.',
+        email: user.email,
+      });
     }
 
     const tokens = this.generateTokens(user);
@@ -574,44 +575,43 @@ export class AuthService {
     return { success: true, verified: true };
   }
 
-  async resendVerification(userId: string) {
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user || !user.isActive) {
-      throw new NotFoundException('User not found');
-    }
-    if (user.emailVerified) {
-      return { success: true, alreadyVerified: true };
-    }
+  async resendVerificationByEmail(email: string) {
+    const normalizedEmail = email.toLowerCase();
+    const user = await this.prisma.user.findUnique({ where: { email: normalizedEmail } });
+    if (user && user.isActive && !user.emailVerified) {
+      const rawToken = randomBytes(32).toString('hex');
+      const tokenHash = this.hashToken(rawToken);
+      const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
-    const rawToken = randomBytes(32).toString('hex');
-    const tokenHash = this.hashToken(rawToken);
-    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
-
-    await this.prisma.$transaction(async (tx) => {
-      await tx.userSecurityToken.create({
-        data: {
-          userId: user.id,
-          type: 'EMAIL_VERIFY',
-          tokenHash,
-          expiresAt,
-        },
-      });
-      await tx.outboxEvent.create({
-        data: {
-          aggregateType: 'USER',
-          aggregateId: user.id,
-          eventType: 'EMAIL_VERIFICATION_REQUESTED',
-          payload: {
+      await this.prisma.$transaction(async (tx) => {
+        await tx.userSecurityToken.create({
+          data: {
             userId: user.id,
-            email: user.email,
-            name: user.name,
-            token: rawToken,
+            type: 'EMAIL_VERIFY',
+            tokenHash,
+            expiresAt,
           },
-        },
+        });
+        await tx.outboxEvent.create({
+          data: {
+            aggregateType: 'USER',
+            aggregateId: user.id,
+            eventType: 'EMAIL_VERIFICATION_REQUESTED',
+            payload: {
+              userId: user.id,
+              email: user.email,
+              name: user.name,
+              token: rawToken,
+            },
+          },
+        });
       });
-    });
+    }
 
-    return { success: true, message: 'Verification email sent' };
+    return {
+      success: true,
+      message: 'If an unverified account exists for that email, a verification link has been sent.',
+    };
   }
 
   async getMe(userId: string) {

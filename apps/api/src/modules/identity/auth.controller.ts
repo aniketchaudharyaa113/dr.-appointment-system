@@ -58,30 +58,17 @@ export class AuthController {
 
     const result = await this.authService.register(body, ip, userAgent);
 
-    if ('pendingVerification' in result && result.pendingVerification) {
-      return res.status(HttpStatus.ACCEPTED).send({
+    if ('newlyCreated' in result && result.newlyCreated) {
+      return res.status(HttpStatus.CREATED).send({
         pendingVerification: true,
         message: result.message,
+        user: result.user,
       });
     }
 
-    const regSuccess = result as {
-      user: { id: string; email: string; name: string; role: string };
-      accessToken: string;
-      refreshToken: string;
-    };
-
-    res.setCookie('refreshToken', regSuccess.refreshToken, {
-      httpOnly: true,
-      secure: env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-      maxAge: env.REFRESH_TOKEN_EXPIRES_DAYS * 24 * 60 * 60,
-    });
-
-    return res.status(HttpStatus.CREATED).send({
-      user: regSuccess.user,
-      accessToken: regSuccess.accessToken,
+    return res.status(HttpStatus.ACCEPTED).send({
+      pendingVerification: true,
+      message: result.message,
     });
   }
 
@@ -235,12 +222,13 @@ export class AuthController {
 
   @Post('resend-verification')
   @HttpCode(HttpStatus.OK)
-  @UseGuards(JwtAuthGuard, RateLimitGuard)
+  @UseGuards(RateLimitGuard)
   @RateLimit({ keyPrefix: 'resend_verify', limit: 3, windowSeconds: 60 })
-  @ApiBearerAuth()
-  @ApiOperation({ summary: 'Resend email verification message to signed-in user' })
-  async resendVerification(@CurrentUser() user: JwtPayload) {
-    return this.authService.resendVerification(user.sub);
+  @ApiOperation({ summary: 'Resend email verification message to unverified account email' })
+  async resendVerification(
+    @Body(new ZodValidationPipe(ForgotPasswordSchema)) body: ForgotPasswordInput,
+  ) {
+    return this.authService.resendVerificationByEmail(body.email);
   }
 
   @Get('me')

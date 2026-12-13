@@ -24,12 +24,18 @@ export interface AuthUser {
   token?: string;
 }
 
+export interface RegisterResult {
+  pendingVerification?: boolean;
+  message?: string;
+  user?: AuthUser;
+}
+
 export interface AuthContextValue {
   user: AuthUser | null;
   isAuthenticated: boolean;
   isLoading: boolean;
   login: (email: string, password: string) => Promise<AuthUser>;
-  register: (payload: Record<string, any>) => Promise<AuthUser>;
+  register: (payload: Record<string, any>) => Promise<RegisterResult>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
 }
@@ -119,29 +125,51 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const register = useCallback(
-    async (payload: Record<string, any>): Promise<AuthUser> => {
+    async (payload: Record<string, any>): Promise<RegisterResult> => {
       const res = await fetchApi<{
-        user: { id: string; email: string; name: string; role: UserSession['role'] };
-        accessToken: string;
+        pendingVerification?: boolean;
+        message?: string;
+        user?: { id: string; email: string; name: string; role: UserSession['role'] };
+        accessToken?: string;
       }>('/auth/register', {
         method: 'POST',
         body: JSON.stringify(payload),
       });
 
+      if (!res.accessToken) {
+        return {
+          pendingVerification: true,
+          message:
+            res.message ||
+            'Registration successful. Please verify your email address before signing in.',
+          user: res.user
+            ? {
+                id: res.user.id,
+                name: res.user.name,
+                email: res.user.email,
+                role: res.user.role,
+              }
+            : undefined,
+        };
+      }
+
       setAuthToken(res.accessToken);
       const profile = await fetchUserProfile();
-      if (profile) return profile;
+      if (profile) return { user: profile };
 
-      const fallbackUser: AuthUser = {
-        id: res.user.id,
-        name: res.user.name,
-        email: res.user.email,
-        role: res.user.role,
-        token: res.accessToken,
-      };
-      setUser(fallbackUser);
-      setCurrentUser(fallbackUser);
-      return fallbackUser;
+      if (res.user) {
+        const fallbackUser: AuthUser = {
+          id: res.user.id,
+          name: res.user.name,
+          email: res.user.email,
+          role: res.user.role,
+          token: res.accessToken,
+        };
+        setUser(fallbackUser);
+        setCurrentUser(fallbackUser);
+        return { user: fallbackUser };
+      }
+      return { pendingVerification: true, message: res.message };
     },
     [fetchUserProfile],
   );

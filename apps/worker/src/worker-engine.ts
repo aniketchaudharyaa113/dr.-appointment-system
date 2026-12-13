@@ -252,6 +252,34 @@ export class WorkerEngine {
         break;
       }
 
+      case 'EMAIL_VERIFICATION_REQUESTED': {
+        if (payload.email && payload.token) {
+          const webOrigin = (process.env.CORS_ORIGIN || 'http://localhost').split(',')[0].trim();
+          const verifyUrl = `${webOrigin}/auth/login?verifyToken=${encodeURIComponent(payload.token)}`;
+          await this.mailer.sendMail({
+            to: payload.email,
+            subject: 'Verify your CuraBridge account',
+            html: `<p>Hello ${escapeHtml(payload.name || 'User')},</p><p>Verify your email to activate your CuraBridge account:</p><p><a href="${escapeHtml(verifyUrl)}">Verify Email</a></p><p>Token: <code>${escapeHtml(payload.token)}</code></p>`,
+            text: `Verify your CuraBridge account: ${verifyUrl}`,
+          });
+        }
+        break;
+      }
+
+      case 'PASSWORD_RESET_REQUESTED': {
+        if (payload.email && payload.token) {
+          const webOrigin = (process.env.CORS_ORIGIN || 'http://localhost').split(',')[0].trim();
+          const resetUrl = `${webOrigin}/auth/login?resetToken=${encodeURIComponent(payload.token)}`;
+          await this.mailer.sendMail({
+            to: payload.email,
+            subject: 'Reset your CuraBridge password',
+            html: `<p>Hello ${escapeHtml(payload.name || 'User')},</p><p>Click below to set a new password:</p><p><a href="${escapeHtml(resetUrl)}">Reset Password</a></p><p>Token: <code>${escapeHtml(payload.token)}</code></p>`,
+            text: `Reset your CuraBridge password: ${resetUrl}`,
+          });
+        }
+        break;
+      }
+
       default:
         this.logger.info({ eventType }, 'No-op for informational outbox event');
     }

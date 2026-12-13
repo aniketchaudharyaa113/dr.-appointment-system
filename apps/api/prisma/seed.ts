@@ -21,13 +21,15 @@ async function seedDoctor(params: {
 }) {
   const user = await prisma.user.upsert({
     where: { email: params.email },
-    update: {},
+    update: { emailVerified: true, emailVerifiedAt: new Date() },
     create: {
       email: params.email,
       passwordHash: params.passwordHash,
       name: params.name,
       phone: params.phone,
       role: 'DOCTOR',
+      emailVerified: true,
+      emailVerifiedAt: new Date(),
     },
   });
 
@@ -81,13 +83,15 @@ async function main() {
   // 1. Seed Admin
   const admin = await prisma.user.upsert({
     where: { email: 'admin@medibook.test' },
-    update: {},
+    update: { emailVerified: true, emailVerifiedAt: new Date() },
     create: {
       email: 'admin@medibook.test',
       passwordHash,
       name: 'System Administrator',
       phone: '+919876543210',
       role: 'ADMIN',
+      emailVerified: true,
+      emailVerifiedAt: new Date(),
     },
   });
   console.log('✓ Admin seeded:', admin.email);
@@ -161,13 +165,15 @@ async function main() {
   // 3. Seed Patient
   const patient = await prisma.user.upsert({
     where: { email: 'patient@medibook.test' },
-    update: {},
+    update: { emailVerified: true, emailVerifiedAt: new Date() },
     create: {
       email: 'patient@medibook.test',
       passwordHash,
       name: 'Anita Roy',
       phone: '+919876543212',
       role: 'PATIENT',
+      emailVerified: true,
+      emailVerifiedAt: new Date(),
     },
   });
   console.log('✓ Patient seeded:', patient.email);
@@ -175,13 +181,15 @@ async function main() {
   // 4. Seed Ambulance Driver
   const driverUser = await prisma.user.upsert({
     where: { email: 'driver@medibook.test' },
-    update: {},
+    update: { emailVerified: true, emailVerifiedAt: new Date() },
     create: {
       email: 'driver@medibook.test',
       passwordHash,
       name: 'Vikram Singh',
       phone: '+919876543213',
       role: 'DRIVER',
+      emailVerified: true,
+      emailVerifiedAt: new Date(),
     },
   });
 
@@ -200,13 +208,15 @@ async function main() {
 
   const driverUser2 = await prisma.user.upsert({
     where: { email: 'driver2@medibook.test' },
-    update: {},
+    update: { emailVerified: true, emailVerifiedAt: new Date() },
     create: {
       email: 'driver2@medibook.test',
       passwordHash,
       name: 'Rajib Das',
       phone: '+919876543214',
       role: 'DRIVER',
+      emailVerified: true,
+      emailVerifiedAt: new Date(),
     },
   });
 

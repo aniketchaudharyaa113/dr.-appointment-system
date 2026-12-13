@@ -122,8 +122,8 @@ describe('WS4: Auth, Privacy, Env & Ambulance Hardening (B5, B15, B20, B23)', ()
     expect(JSON.stringify(body)).not.toContain('private-doctor-email@medibook.test');
   });
 
-  it('B20: logout does not nuke other sessions, deactivation revokes tokens, register hides enumeration, password & verification flows work, rate limit fails closed', async () => {
-    // 1. Register new patient (no 409 enumeration on duplicate)
+  it('B20 & P1-6: unverified register returns no session, unverified login 403 + resend works, logout/deactivation/reset work', async () => {
+    // 1. Register new patient (no tokens/cookie until email verified; no 409 enumeration on duplicate)
     const reg1 = await ctx.app.inject({
       method: 'POST',
       url: '/api/auth/register',
@@ -135,9 +135,10 @@ describe('WS4: Auth, Privacy, Env & Ambulance Hardening (B5, B15, B20, B23)', ()
       },
     });
     expect(reg1.statusCode).toBe(201);
+    expect(reg1.json().pendingVerification).toBe(true);
+    expect(reg1.json().accessToken).toBeUndefined();
+    expect(reg1.headers['set-cookie']).toBeUndefined();
     const userId = reg1.json().user.id;
-    const access1 = reg1.json().accessToken;
-    const refresh1 = (reg1.headers['set-cookie'] as string).match(/refreshToken=([^;]+)/)?.[1]!;
 
     // Duplicate registration must NOT return 409 or reveal account existence
     const regDup = await ctx.app.inject({
@@ -153,7 +154,52 @@ describe('WS4: Auth, Privacy, Env & Ambulance Hardening (B5, B15, B20, B23)', ()
     expect(regDup.statusCode).not.toBe(409);
     expect(JSON.stringify(regDup.json()).toLowerCase()).not.toContain('already exists');
 
-    // Second independent login session
+    // Login before verification returns 403 EMAIL_NOT_VERIFIED
+    const unverifiedLogin = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: {
+        email: 'b20user@medibook.test',
+        password: 'StrongPassword123!',
+      },
+    });
+    expect(unverifiedLogin.statusCode).toBe(403);
+    expect(String(unverifiedLogin.json().message).toLowerCase()).toContain('verify your email');
+
+    // Public resend-verification works without JWT and issues a fresh verification token
+    const resendRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/auth/resend-verification',
+      payload: { email: 'b20user@medibook.test' },
+    });
+    expect(resendRes.statusCode).toBe(200);
+
+    // 2. Verify email using latest verification token -> login now succeeds
+    const verifyEvents = await ctx.prisma.outboxEvent.findMany({
+      where: { aggregateId: userId, eventType: 'EMAIL_VERIFICATION_REQUESTED' },
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(verifyEvents.length).toBeGreaterThanOrEqual(2);
+    const verifyRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/auth/verify-email',
+      payload: { token: (verifyEvents[0].payload as any).token },
+    });
+    expect(verifyRes.statusCode).toBe(200);
+
+    // First & second independent login sessions after email verification
+    const login1 = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: {
+        email: 'b20user@medibook.test',
+        password: 'StrongPassword123!',
+      },
+    });
+    expect(login1.statusCode).toBe(200);
+    const access1 = login1.json().accessToken;
+    const refresh1 = (login1.headers['set-cookie'] as string).match(/refreshToken=([^;]+)/)?.[1]!;
+
     const login2 = await ctx.app.inject({
       method: 'POST',
       url: '/api/auth/login',
@@ -187,24 +233,6 @@ describe('WS4: Auth, Privacy, Env & Ambulance Hardening (B5, B15, B20, B23)', ()
     });
     expect(refresh2StillValid.statusCode).toBe(200);
     const refresh2b = (refresh2StillValid.headers['set-cookie'] as string).match(/refreshToken=([^;]+)/)?.[1]!;
-
-    // 2. Email verification + change password + forgot/reset password
-    const verifyTokenRaw = 'verify-token-test-123456';
-    const verifyHash = createHash('sha256').update(verifyTokenRaw).digest('hex');
-    await (ctx.prisma as any).userSecurityToken.create({
-      data: {
-        userId,
-        type: 'EMAIL_VERIFY',
-        tokenHash: verifyHash,
-        expiresAt: new Date(Date.now() + 3600_000),
-      },
-    });
-    const verifyRes = await ctx.app.inject({
-      method: 'POST',
-      url: '/api/auth/verify-email',
-      payload: { token: verifyTokenRaw },
-    });
-    expect(verifyRes.statusCode).toBe(200);
 
     const meVerified = await ctx.app.inject({
       method: 'GET',

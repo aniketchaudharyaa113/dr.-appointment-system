@@ -43,7 +43,7 @@ describe('Slice 1: Real Auth Token Rotation, Health, Leave Cascade & Waitlist Cl
     expect(ready.json()).toMatchObject({ status: 'ok', db: true, redis: true });
   });
 
-  it('Auth register, login, refresh rotation & token reuse theft detection against real Postgres', async () => {
+  it('Auth register, verify, login, refresh rotation & token reuse theft detection against real Postgres', async () => {
     const reg = await ctx.app.inject({
       method: 'POST',
       url: '/api/auth/register',
@@ -55,7 +55,33 @@ describe('Slice 1: Real Auth Token Rotation, Health, Leave Cascade & Waitlist Cl
       },
     });
     expect(reg.statusCode).toBe(201);
-    const setCookieHeader = reg.headers['set-cookie'] as string;
+    expect(reg.json().accessToken).toBeUndefined();
+    expect(reg.headers['set-cookie']).toBeUndefined();
+
+    // Verify email via outbox token before logging in
+    const outboxVerify = await ctx.prisma.outboxEvent.findFirst({
+      where: {
+        aggregateId: reg.json().user.id,
+        eventType: 'EMAIL_VERIFICATION_REQUESTED',
+      },
+    });
+    const verifyRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/auth/verify-email',
+      payload: { token: (outboxVerify!.payload as any).token },
+    });
+    expect(verifyRes.statusCode).toBe(200);
+
+    const loginRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: {
+        email: 'realpatient@medibook.test',
+        password: 'Password123!',
+      },
+    });
+    expect(loginRes.statusCode).toBe(200);
+    const setCookieHeader = loginRes.headers['set-cookie'] as string;
     expect(setCookieHeader).toContain('refreshToken=');
     const refresh1 = setCookieHeader.match(/refreshToken=([^;]+)/)?.[1];
     expect(refresh1).toBeTruthy();
