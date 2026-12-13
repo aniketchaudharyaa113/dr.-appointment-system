@@ -12,14 +12,19 @@ import {
   Clock,
   ShieldAlert,
   Navigation,
-  Activity,
   XCircle,
 } from 'lucide-react';
 import { fetchApi, getAuthToken } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
+import { useI18n } from '@/lib/i18n';
 import { resolveAuthViewState } from '@/lib/auth-gate';
 import { registerSocket } from '@/lib/socket-registry';
 import { EmergencyMap } from '@/components/emergency-map';
+import { Button, buttonClasses } from '@/components/ui/button';
+import { StatusPill } from '@/components/ui/status-pill';
+import { ModalDialog } from '@/components/ui/dialog';
+import { ErrorRetryCard, PageSkeleton } from '@/components/ui/state-panels';
+import { useToast } from '@/components/toast';
 import {
   DEFAULT_KOLKATA_PRESET,
   KOLKATA_MAX_SERVICE_RADIUS_KM,
@@ -69,6 +74,8 @@ interface AmbulanceTrip {
 
 export default function EmergencyPage() {
   const queryClient = useQueryClient();
+  const toast = useToast();
+  const { t } = useI18n();
   const { user, isLoading: isAuthLoading } = useAuth();
   const authViewState = resolveAuthViewState({
     isAuthLoading,
@@ -93,6 +100,7 @@ export default function EmergencyPage() {
   } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [gpsStatus, setGpsStatus] = useState<'locating' | 'ready' | 'denied' | 'timeout'>('locating');
+  const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
 
   const hasSession = authViewState === 'authenticated';
   const currentServiceAreaCheck = checkKolkataServiceArea(pickupLat, pickupLng);
@@ -151,6 +159,16 @@ export default function EmergencyPage() {
         `/ambulance/emergency?lat=${pickupLat}&lng=${pickupLng}`,
       ),
   });
+
+  const paymentConfigQuery = useQuery<{
+    provider: string;
+    simulatorEnabled: boolean;
+  }>({
+    queryKey: ['payment-config'],
+    queryFn: () => fetchApi('/payments/config'),
+    staleTime: 60_000,
+  });
+  const canShowSimulator = paymentConfigQuery.data?.simulatorEnabled === true;
 
   const onlineDriversQuery = useQuery<OnlineUnit[]>({
     queryKey: ['online-ambulance-drivers', pickupLat, pickupLng],
@@ -295,10 +313,13 @@ export default function EmergencyPage() {
     onSuccess: (updated) => {
       setActiveTrip(updated);
       setLiveCoords(null);
+      setCancelConfirmOpen(false);
+      toast.info('Emergency dispatch request cancelled.');
       queryClient.invalidateQueries({ queryKey: ['active-ambulance-request'] });
     },
     onError: (err: Error) => {
       setActionError(err.message);
+      toast.error(err.message || 'Failed to cancel ambulance request');
     },
   });
 
@@ -310,37 +331,58 @@ export default function EmergencyPage() {
     activeTrip &&
     ['COMPLETED', 'CANCELLED', 'EXPIRED'].includes(activeTrip.status);
 
+  const getStatusHelperText = (status: string) => {
+    switch (status) {
+      case 'REQUESTED':
+        return t.emergency.statusRequested;
+      case 'OFFERED':
+        return t.emergency.statusOffered;
+      case 'ACCEPTED':
+        return t.emergency.statusAccepted;
+      case 'EN_ROUTE':
+        return t.emergency.statusEnRoute;
+      case 'ARRIVED':
+        return t.emergency.statusArrived;
+      default:
+        return status;
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 p-4 sm:p-6">
+    <div className="min-h-screen bg-[#f6f9f7] dark:bg-slate-950 p-4 sm:p-6">
       <div className="max-w-5xl mx-auto space-y-6">
-        {/* Emergency Banner */}
-        <div className="bg-red-600 text-white rounded-2xl p-6 shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <div className="p-3 bg-white/20 rounded-xl animate-pulse">
-              <ShieldAlert className="w-8 h-8 text-white" />
+        {/* Emergency Banner — 112 / 108 first */}
+        <div className="bg-rose-700 text-white rounded-2xl p-6 shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+          <div className="flex items-start sm:items-center gap-4">
+            <div className="p-3 bg-white/20 rounded-xl shrink-0">
+              <ShieldAlert className="w-8 h-8 text-white" aria-hidden="true" />
             </div>
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight">
-                24/7 Emergency SOS & Ambulance Dispatch
+            <div className="space-y-1">
+              <span className="inline-block text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-white/15 text-rose-50">
+                {t.emergency.badge}
+              </span>
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
+                {t.emergency.title}
               </h1>
-              <p className="text-red-100 text-sm">
-                Instant Redis GEO nearest-unit dispatch, 20-second timeout
-                cascade & real-time Leaflet GPS tracking.
+              <p className="text-rose-100 text-xs sm:text-sm max-w-xl">
+                {t.emergency.subtitle}
               </p>
             </div>
           </div>
-          <div className="flex gap-3">
+          <div className="flex flex-wrap gap-3 w-full md:w-auto">
             <a
               href="tel:112"
-              className="px-5 py-2.5 bg-white text-red-600 font-bold rounded-xl shadow flex items-center gap-2 hover:bg-red-50 transition-colors"
+              className="min-h-[44px] flex-1 md:flex-initial justify-center px-5 py-2.5 bg-white text-rose-700 font-bold rounded-xl shadow flex items-center gap-2 hover:bg-rose-50 transition-colors text-xs sm:text-sm whitespace-nowrap"
             >
-              <PhoneCall className="w-4 h-4" /> Call 112
+              <PhoneCall className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{t.emergency.call112}</span>
             </a>
             <a
               href="tel:108"
-              className="px-5 py-2.5 bg-red-800 text-white font-bold rounded-xl shadow flex items-center gap-2 hover:bg-red-900 transition-colors"
+              className="min-h-[44px] flex-1 md:flex-initial justify-center px-5 py-2.5 bg-rose-900 text-white font-bold rounded-xl shadow flex items-center gap-2 hover:bg-rose-950 transition-colors text-xs sm:text-sm whitespace-nowrap"
             >
-              <PhoneCall className="w-4 h-4" /> Call 108
+              <PhoneCall className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{t.emergency.call108}</span>
             </a>
           </div>
         </div>
@@ -389,11 +431,13 @@ export default function EmergencyPage() {
                     <Ambulance className="w-6 h-6 text-red-600 dark:text-red-400" />
                   </div>
                   <div>
-                    <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                    <h2 className="text-lg font-bold text-[#132238] dark:text-white">
                       Dispatch Nearest Ambulance
                     </h2>
-                    <p className="text-xs text-slate-500">
-                      Atomic single-winner claim & 20s cascade reassignment.
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
+                      {gpsStatus === 'locating'
+                        ? t.emergency.locating
+                        : 'Atomic single-winner claim & 20s cascade reassignment.'}
                     </p>
                   </div>
                 </div>
@@ -503,7 +547,7 @@ export default function EmergencyPage() {
                           setPickupLng(preset.lng);
                           setActionError(null);
                         }}
-                        className="text-[10px] px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-teal-50 dark:hover:bg-teal-950/40 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition"
+                        className="text-[11px] px-2.5 py-1.5 rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition"
                       >
                         {preset.label}
                       </button>
@@ -556,19 +600,22 @@ export default function EmergencyPage() {
                     Checking session...
                   </div>
                 ) : hasSession ? (
-                  <button
+                  <Button
+                    type="button"
+                    variant="danger"
+                    size="lg"
                     onClick={() => dispatchMutation.mutate()}
-                    disabled={dispatchMutation.isPending}
-                    className="w-full py-3.5 bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl shadow-lg transition-all text-base disabled:opacity-60"
+                    loading={dispatchMutation.isPending}
+                    className="w-full"
                   >
                     {dispatchMutation.isPending
                       ? 'Searching Nearest Unit...'
-                      : 'Request Emergency Ambulance'}
-                  </button>
+                      : t.emergency.requestAmbulance}
+                  </Button>
                 ) : (
                   <Link
                     href="/auth/login?redirect=/emergency"
-                    className="block w-full text-center py-3.5 bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl shadow-lg transition-all text-sm"
+                    className={buttonClasses({ variant: 'danger', size: 'lg', className: 'w-full' })}
                   >
                     Sign In to Dispatch Ambulance
                   </Link>
@@ -576,38 +623,42 @@ export default function EmergencyPage() {
               </div>
             ) : (
               <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <span
+                <div className="flex items-center justify-between gap-2">
+                  <StatusPill
+                    status={activeTrip.status}
                     data-testid="ambulance-status-badge"
-                    className="px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300 flex items-center gap-1.5"
-                  >
-                    <Activity className="w-3.5 h-3.5" /> {activeTrip.status}
-                  </span>
+                  />
                   <span className="text-xs font-mono text-slate-500">
                     #{activeTrip.id.slice(0, 8)}
                   </span>
                 </div>
 
+                <p className="text-xs font-medium text-[#14533C] dark:text-emerald-300">
+                  {getStatusHelperText(activeTrip.status)}
+                </p>
+
                 <div>
-                  <h3 className="font-bold text-slate-900 dark:text-white text-base">
+                  <h3 className="font-bold text-[#132238] dark:text-white text-base">
                     {activeTrip.driver?.user?.name ||
                       'Searching / Awaiting Unit Assignment'}
                   </h3>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
                     Vehicle:{' '}
-                    <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
+                    <span className="font-mono font-semibold text-[#132238] dark:text-slate-300">
                       {activeTrip.driver?.vehicleNumber || 'Pending offer...'}
                     </span>
                   </p>
                 </div>
 
-                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2 text-sm">
+                <div
+                  aria-live="polite"
+                  className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2 text-sm"
+                >
                   <div className="flex justify-between">
-                    <span className="text-slate-500 flex items-center gap-1.5">
-                      <Clock className="w-4 h-4 text-emerald-600" /> Estimated
-                      Arrival
+                    <span className="text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
+                      <Clock className="w-4 h-4 text-[#198754]" aria-hidden="true" /> {t.emergency.eta}
                     </span>
-                    <span className="font-bold text-slate-900 dark:text-white">
+                    <span className="font-bold text-[#132238] dark:text-white">
                       {activeTrip.etaSeconds !== null
                         ? activeTrip.etaSeconds === 0
                           ? 'Arrived'
@@ -616,8 +667,8 @@ export default function EmergencyPage() {
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-500 flex items-center gap-1.5">
-                      <MapPin className="w-4 h-4 text-red-500" /> Driver GPS
+                    <span className="text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
+                      <MapPin className="w-4 h-4 text-rose-500" aria-hidden="true" /> Driver GPS
                     </span>
                     <span className="font-mono text-xs text-slate-700 dark:text-slate-300">
                       {liveCoords
@@ -643,25 +694,29 @@ export default function EmergencyPage() {
                 )}
 
                 <div className="flex flex-col gap-2">
-                  <button
-                    onClick={() => simulateTripMutation.mutate(activeTrip.id)}
-                    disabled={
-                      simulateTripMutation.isPending ||
-                      activeTrip.status === 'ARRIVED'
-                    }
-                    className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-sm disabled:opacity-50 transition-colors"
-                  >
-                    {simulateTripMutation.isPending
-                      ? 'Starting Live Driver Simulator...'
-                      : 'Simulate Live Driver Telemetry (Dev)'}
-                  </button>
-                  <button
-                    onClick={() => cancelMutation.mutate(activeTrip.id)}
+                  {canShowSimulator && (
+                    <Button
+                      type="button"
+                      variant="primary"
+                      onClick={() => simulateTripMutation.mutate(activeTrip.id)}
+                      loading={simulateTripMutation.isPending}
+                      disabled={activeTrip.status === 'ARRIVED'}
+                      className="w-full"
+                    >
+                      {simulateTripMutation.isPending
+                        ? 'Starting Live Driver Simulator...'
+                        : 'Simulate Live Driver Telemetry (Dev)'}
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => setCancelConfirmOpen(true)}
                     disabled={cancelMutation.isPending}
-                    className="w-full py-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-semibold rounded-xl text-sm flex items-center justify-center gap-1.5"
+                    className="w-full"
                   >
-                    <XCircle className="w-4 h-4" /> Cancel Request
-                  </button>
+                    <XCircle className="w-4 h-4" aria-hidden="true" /> {t.emergency.cancel}
+                  </Button>
                 </div>
               </div>
             )}
@@ -676,18 +731,18 @@ export default function EmergencyPage() {
               className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between shadow-sm"
             >
               <div>
-                <p className="text-xs font-semibold text-red-600 uppercase tracking-wider">
+                <p className="text-xs font-semibold text-rose-700 dark:text-rose-400 uppercase tracking-wider">
                   {h.name}
                 </p>
-                <p className="text-2xl font-bold text-slate-900 dark:text-white">
+                <p className="text-2xl font-bold text-[#132238] dark:text-white">
                   {h.number}
                 </p>
-                <p className="text-xs text-slate-500">{h.description}</p>
+                <p className="text-xs text-slate-600 dark:text-slate-400">{h.description}</p>
               </div>
               <a
                 href={`tel:${h.number}`}
                 aria-label={`Call ${h.name} at ${h.number}`}
-                className="p-3 bg-red-50 dark:bg-red-900/20 text-red-600 rounded-xl hover:bg-red-100 transition-colors"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center p-3 bg-rose-50 dark:bg-rose-900/20 text-rose-700 dark:text-rose-400 rounded-xl hover:bg-rose-100 transition-colors"
               >
                 <PhoneCall aria-hidden="true" className="w-5 h-5" />
               </a>
@@ -698,57 +753,104 @@ export default function EmergencyPage() {
         {/* Nearest Hospitals */}
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
           <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-            <h2 className="font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <MapPin className="w-5 h-5 text-red-600" /> Nearest Trauma Centres &
-              Hospitals
+            <h2 className="font-bold text-[#132238] dark:text-white flex items-center gap-2">
+              <MapPin className="w-5 h-5 text-rose-600" aria-hidden="true" /> {t.emergency.nearbyHospitals}
             </h2>
-            <span className="text-xs text-slate-500">
+            <span className="text-xs text-slate-600 dark:text-slate-400">
               {emergencyInfoQuery.isLoading ? 'Loading...' : 'Sorted by proximity'}
             </span>
           </div>
-          <div className="divide-y divide-slate-200 dark:divide-slate-800">
-            {hospitals.map((hosp) => (
-              <div
-                key={hosp.id}
-                className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <h3 className="font-bold text-slate-900 dark:text-white">
-                      {hosp.name}
-                    </h3>
-                    {hosp.hasTraumaCenter && (
-                      <span className="px-2 py-0.5 text-[10px] font-bold bg-amber-100 text-amber-700 rounded uppercase">
-                        Trauma Unit
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-sm text-slate-600 dark:text-slate-400">
-                    {hosp.address}
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    {hosp.distanceKm !== undefined ? `${hosp.distanceKm} km away • ` : ''}
-                    Direct: {hosp.phone}
-                  </p>
-                </div>
-                <a
-                  href={`tel:${hosp.emergencyPhone}`}
-                  className="px-4 py-2 bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 text-white text-sm font-medium rounded-xl flex items-center gap-1.5 self-start sm:self-center"
+          {emergencyInfoQuery.error ? (
+            <div className="p-5">
+              <ErrorRetryCard
+                message="Unable to load nearby hospitals and emergency trauma centers."
+                onRetry={() => emergencyInfoQuery.refetch()}
+              />
+            </div>
+          ) : emergencyInfoQuery.isLoading ? (
+            <div className="p-5">
+              <PageSkeleton rows={2} label="Loading nearby hospitals..." />
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-200 dark:divide-slate-800">
+              {hospitals.map((hosp) => (
+                <div
+                  key={hosp.id}
+                  className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
                 >
-                  <PhoneCall className="w-3.5 h-3.5" /> Call ({hosp.emergencyPhone})
-                </a>
-              </div>
-            ))}
-          </div>
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <h3 className="font-bold text-[#132238] dark:text-white">
+                        {hosp.name}
+                      </h3>
+                      {hosp.hasTraumaCenter && (
+                        <span className="px-2 py-0.5 text-[10px] font-bold bg-amber-100 text-amber-800 rounded uppercase">
+                          Trauma Unit
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-sm text-slate-600 dark:text-slate-400">
+                      {hosp.address}
+                    </p>
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
+                      {hosp.distanceKm !== undefined ? `${hosp.distanceKm} km away • ` : ''}
+                      Direct: {hosp.phone}
+                    </p>
+                  </div>
+                  <a
+                    href={`tel:${hosp.emergencyPhone}`}
+                    className={buttonClasses({ variant: 'primary', size: 'md', className: 'self-start sm:self-center' })}
+                  >
+                    <PhoneCall className="w-4 h-4" aria-hidden="true" /> Call ({hosp.emergencyPhone})
+                  </a>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
-        <div className="p-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl flex gap-3 text-sm text-amber-800 dark:text-amber-300">
-          <AlertTriangle className="w-5 h-5 shrink-0" />
+        <div className="p-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl flex gap-3 text-sm text-amber-900 dark:text-amber-300">
+          <AlertTriangle className="w-5 h-5 shrink-0" aria-hidden="true" />
           <p>
             <strong>Medical Disclaimer:</strong> In life-threatening
             emergencies, call local emergency services (112 / 108) directly.
           </p>
         </div>
+
+        <ModalDialog
+          open={cancelConfirmOpen}
+          onClose={() => !cancelMutation.isPending && setCancelConfirmOpen(false)}
+          titleId="cancel-ambulance-title"
+          title="Cancel Emergency Ambulance Request?"
+        >
+          <div className="space-y-4 text-xs text-slate-600 dark:text-slate-300">
+            <p>
+              Are you sure you want to cancel ambulance dispatch request{' '}
+              <span className="font-mono font-semibold text-[#132238] dark:text-white">
+                #{activeTrip?.id.slice(0, 8)}
+              </span>
+              ? The assigned unit will be released for other patients.
+            </p>
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={cancelMutation.isPending}
+                onClick={() => setCancelConfirmOpen(false)}
+              >
+                Keep Active Dispatch
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                loading={cancelMutation.isPending}
+                onClick={() => activeTrip && cancelMutation.mutate(activeTrip.id)}
+              >
+                Confirm Cancellation
+              </Button>
+            </div>
+          </div>
+        </ModalDialog>
       </div>
     </div>
   );
