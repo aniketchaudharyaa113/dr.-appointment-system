@@ -131,24 +131,23 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   async releaseSlotHold(
     doctorId: string,
     slotTimeIso: string,
-    token?: string,
-    patientId?: string,
+    token: string,
+    patientId: string,
   ): Promise<boolean> {
-    const key = this.holdKey(doctorId, slotTimeIso);
-    if (token && patientId) {
-      const expected = `${token}:${patientId}`;
-      const script = `
-        if redis.call("get", KEYS[1]) == ARGV[1] then
-          return redis.call("del", KEYS[1])
-        else
-          return 0
-        end
-      `;
-      const res = await this.client.eval(script, 1, key, expected);
-      return res === 1;
+    if (!token || !patientId) {
+      return false;
     }
-    const res = await this.client.del(key);
-    return res > 0;
+    const key = this.holdKey(doctorId, slotTimeIso);
+    const expected = `${token}:${patientId}`;
+    const script = `
+      if redis.call("get", KEYS[1]) == ARGV[1] then
+        return redis.call("del", KEYS[1])
+      else
+        return 0
+      end
+    `;
+    const res = await this.client.eval(script, 1, key, expected);
+    return res === 1;
   }
 
   // --- Active Patient Hold Lease (P1-8: max 1 active hold per patient) ---

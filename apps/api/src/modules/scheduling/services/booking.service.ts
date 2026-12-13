@@ -163,15 +163,34 @@ export class BookingService {
     slotTimeIso?: string,
   ): Promise<{ released: boolean }> {
     const activeHold = await this.redis.getActivePatientHold(patientId);
-    const targetDocId = doctorId || activeHold?.doctorId;
-    const targetSlot = slotTimeIso ? new Date(slotTimeIso).toISOString() : activeHold?.slotTimeIso;
-    const targetToken = activeHold?.token;
-
-    if (targetDocId && targetSlot) {
-      await this.redis.releaseSlotHold(targetDocId, targetSlot, targetToken, patientId);
+    if (!activeHold) {
+      return { released: false };
     }
+
+    if (doctorId && doctorId !== activeHold.doctorId) {
+      return { released: false };
+    }
+
+    if (slotTimeIso) {
+      const parsed = new Date(slotTimeIso);
+      if (Number.isNaN(parsed.getTime())) {
+        return { released: false };
+      }
+      const normalizedSlot = parsed.toISOString();
+      const activeNormalized = new Date(activeHold.slotTimeIso).toISOString();
+      if (normalizedSlot !== activeNormalized) {
+        return { released: false };
+      }
+    }
+
+    const released = await this.redis.releaseSlotHold(
+      activeHold.doctorId,
+      activeHold.slotTimeIso,
+      activeHold.token,
+      patientId,
+    );
     await this.redis.clearActivePatientHold(patientId);
-    return { released: true };
+    return { released };
   }
 
   /**

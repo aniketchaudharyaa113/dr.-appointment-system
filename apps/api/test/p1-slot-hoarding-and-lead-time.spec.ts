@@ -143,4 +143,64 @@ describe('P1-7 & P1-8: Slot Timing Validations & Anti-Hoarding Protections', () 
     });
     expect(bookRes.statusCode).toBe(403);
   });
+
+  it('P0-1: Patient B cannot delete Patient A slot hold via DELETE /appointments/hold', async () => {
+    const { doctor } = await seedVerifiedDoctor(ctx.prisma);
+    const patientA = await seedPatient(ctx.prisma, 'p01-victim');
+    const patientB = await seedPatient(ctx.prisma, 'p01-attacker');
+    const tokenA = signJwtForUser(patientA);
+    const tokenB = signJwtForUser(patientB);
+
+    const dateStr = new Date(Date.now() + 96 * 60 * 60 * 1000).toLocaleDateString('en-CA', {
+      timeZone: 'Asia/Kolkata',
+    });
+    const slotA = istWallClockToUtcDate(dateStr, '16:00').toISOString();
+    const slotB = istWallClockToUtcDate(dateStr, '17:00').toISOString();
+
+    // 1. Patient A holds slotA
+    const holdARes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/appointments/hold',
+      headers: { authorization: `Bearer ${tokenA}` },
+      payload: { doctorId: doctor.id, slotTime: slotA },
+    });
+    expect(holdARes.statusCode).toBe(201);
+    const keyA = `hold:${doctor.id}:${slotA}`;
+    const originalHoldA = await ctx.redisClient.get(keyA);
+    expect(originalHoldA).toContain(patientA.id);
+
+    // 2. Patient B (no hold) attempts to release A's slot hold
+    const attackNoHold = await ctx.app.inject({
+      method: 'DELETE',
+      url: '/api/appointments/hold',
+      headers: { authorization: `Bearer ${tokenB}` },
+      payload: { doctorId: doctor.id, slotTime: slotA },
+    });
+    expect(attackNoHold.statusCode).toBe(200);
+    expect(attackNoHold.json().released).toBe(false);
+    expect(await ctx.redisClient.get(keyA)).toBe(originalHoldA);
+
+    // 3. Patient B acquires their own hold on slotB, then attempts to release A's slotA
+    const holdBRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/appointments/hold',
+      headers: { authorization: `Bearer ${tokenB}` },
+      payload: { doctorId: doctor.id, slotTime: slotB },
+    });
+    expect(holdBRes.statusCode).toBe(201);
+    const keyB = `hold:${doctor.id}:${slotB}`;
+    const originalHoldB = await ctx.redisClient.get(keyB);
+
+    const attackWithOwnHold = await ctx.app.inject({
+      method: 'DELETE',
+      url: '/api/appointments/hold',
+      headers: { authorization: `Bearer ${tokenB}` },
+      payload: { doctorId: doctor.id, slotTime: slotA },
+    });
+    expect(attackWithOwnHold.statusCode).toBe(200);
+    expect(attackWithOwnHold.json().released).toBe(false);
+    // Neither A's hold nor B's hold is disturbed
+    expect(await ctx.redisClient.get(keyA)).toBe(originalHoldA);
+    expect(await ctx.redisClient.get(keyB)).toBe(originalHoldB);
+  });
 });
