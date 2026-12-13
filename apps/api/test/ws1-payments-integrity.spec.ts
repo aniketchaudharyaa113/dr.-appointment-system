@@ -128,7 +128,7 @@ describe('Workstream 1: Payments Integrity (B1, B6, B7, B11, B12, B13)', () => {
     const apptStillPending = await ctx.prisma.appointment.findUnique({ where: { id: appt.id } });
     expect(apptStillPending?.status).toBe('PENDING_PAYMENT');
 
-    // 2. payment.captured omitting amountPaise must look up amount from payment row rather than defaulting to 0
+    // 2. P1-19: payment.captured omitting amountPaise or currency MUST NOT capture (lands in MANUAL_REVIEW_REQUIRED)
     const capNoAmtPayload = Buffer.from(
       JSON.stringify({
         event: 'payment.captured',
@@ -154,7 +154,77 @@ describe('Workstream 1: Payments Integrity (B1, B6, B7, B11, B12, B13)', () => {
       payload: capNoAmtPayload,
     });
     expect(capRes.statusCode).toBe(200);
-    expect(capRes.json().status).toBe('CAPTURED');
+    expect(capRes.json().status).toBe('MANUAL_REVIEW_REQUIRED');
+
+    const capNoCurrencyPayload = Buffer.from(
+      JSON.stringify({
+        event: 'payment.captured',
+        payload: {
+          payment: {
+            entity: {
+              id: 'pay_no_cur_1',
+              order_id: providerOrderId,
+              amount: 65000,
+            },
+          },
+        },
+      }),
+      'utf8',
+    );
+    const noCurRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/payments/webhook',
+      headers: {
+        'content-type': 'application/json',
+        'x-razorpay-signature': signWebhook(capNoCurrencyPayload),
+      },
+      payload: capNoCurrencyPayload,
+    });
+    expect(noCurRes.statusCode).toBe(200);
+    expect(noCurRes.json().status).toBe('MANUAL_REVIEW_REQUIRED');
+
+    // Mismatched header vs signed body event id must be rejected with 400
+    const signedIdPayload = Buffer.from(
+      JSON.stringify({
+        id: 'evt_signed_body_1',
+        event: 'payment.captured',
+        payload: {
+          payment: {
+            entity: {
+              id: 'pay_valid_1',
+              order_id: providerOrderId,
+              amount: 65000,
+              currency: 'INR',
+            },
+          },
+        },
+      }),
+      'utf8',
+    );
+    const mismatchHeaderRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/payments/webhook',
+      headers: {
+        'content-type': 'application/json',
+        'x-razorpay-signature': signWebhook(signedIdPayload),
+        'x-razorpay-event-id': 'evt_tampered_header_999',
+      },
+      payload: signedIdPayload,
+    });
+    expect(mismatchHeaderRes.statusCode).toBe(400);
+
+    // Valid matching signed body captures properly and records signed id (not synthetic)
+    const validRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/payments/webhook',
+      headers: {
+        'content-type': 'application/json',
+        'x-razorpay-signature': signWebhook(signedIdPayload),
+      },
+      payload: signedIdPayload,
+    });
+    expect(validRes.statusCode).toBe(200);
+    expect(validRes.json().status).toBe('CAPTURED');
 
     const paid = await ctx.prisma.payment.findUnique({ where: { id: paymentId } });
     expect(paid?.status).toBe('CAPTURED');

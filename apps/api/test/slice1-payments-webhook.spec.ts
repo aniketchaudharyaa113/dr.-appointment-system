@@ -93,7 +93,7 @@ describe('Slice 1: Real Razorpay-Style RawBody Webhooks, Ledger, Late Payment & 
     const { appt, checkout } = await createPendingBookingAndCheckout(patient, doctor);
 
     // Construct non-compact raw JSON with custom whitespace to prove HMAC verifies on RAW BYTES, not JSON.stringify
-    const rawPayload = `{\n  "id": "evt_raw_001",\n  "event": "payment.captured",\n  "payload": {\n    "payment": {\n      "entity": {\n        "id": "pay_raw_001",\n        "order_id": "${checkout.providerOrderId}",\n        "amount": 80000\n      }\n    }\n  }\n}`;
+    const rawPayload = `{\n  "id": "evt_raw_001",\n  "event": "payment.captured",\n  "payload": {\n    "payment": {\n      "entity": {\n        "id": "pay_raw_001",\n        "order_id": "${checkout.providerOrderId}",\n        "amount": 80000,\n        "currency": "INR"\n      }\n    }\n  }\n}`;
     const signature = fakeProvider.generateSignature(rawPayload);
 
     // Bad signature rejected
@@ -155,6 +155,7 @@ describe('Slice 1: Real Razorpay-Style RawBody Webhooks, Ledger, Late Payment & 
               id: `pay_concurrent_${idx}`,
               order_id: checkout.providerOrderId,
               amount: 90000,
+              currency: 'INR',
             },
           },
         },
@@ -218,6 +219,7 @@ describe('Slice 1: Real Razorpay-Style RawBody Webhooks, Ledger, Late Payment & 
             id: 'pay_late_001',
             order_id: checkout.providerOrderId,
             amount: 75000,
+            currency: 'INR',
           },
         },
       },

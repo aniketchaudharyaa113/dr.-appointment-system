@@ -78,9 +78,10 @@ describe('WS3: Scheduling, Locking, Waitlist, Timezone & BookingRef Integrity (B
       pairs.flatMap(({ patient, appt, payment }, idx) => {
         const rawWebhook = JSON.stringify({
           event: 'payment.captured',
-          orderId: payment.providerOrderId,
-          paymentId: `pay_b8_${idx}`,
-          amountPaise: 50000,
+          order_id: payment.providerOrderId,
+          payment_id: `pay_b8_${idx}`,
+          amount: 50000,
+          currency: 'INR',
         });
         const sig = createHmac('sha256', env.PAYMENT_WEBHOOK_SECRET || '')
           .update(rawWebhook)

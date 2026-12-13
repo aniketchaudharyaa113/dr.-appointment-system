@@ -1,5 +1,5 @@
 import * as crypto from 'crypto';
-import { Injectable, Optional, Inject } from '@nestjs/common';
+import { BadRequestException, Injectable, Optional, Inject } from '@nestjs/common';
 import {
   PaymentProvider,
   PaymentOrderResult,
@@ -110,6 +110,19 @@ export class FakePaymentProvider implements PaymentProvider {
       status = 'FAILED';
     }
 
+    const bodyEventId = json.id !== undefined && json.id !== null && String(json.id).trim() !== ''
+      ? String(json.id).trim()
+      : undefined;
+    const normalizedHeaderEventId = headerEventId && headerEventId.trim() !== ''
+      ? headerEventId.trim()
+      : undefined;
+
+    if (bodyEventId && normalizedHeaderEventId && bodyEventId !== normalizedHeaderEventId) {
+      throw new BadRequestException(
+        'Webhook X-Razorpay-Event-Id header mismatches signed payload event id',
+      );
+    }
+
     const entityKey =
       providerPaymentId ||
       providerOrderId ||
@@ -121,7 +134,7 @@ export class FakePaymentProvider implements PaymentProvider {
       .slice(0, 24)}`;
 
     return {
-      eventId: headerEventId || json.id || deterministicFallback,
+      eventId: bodyEventId || normalizedHeaderEventId || deterministicFallback,
       eventType: eventType || 'unknown',
       providerOrderId,
       providerPaymentId:

@@ -514,17 +514,17 @@ export class PaymentService {
         return { status: 'PAYMENT_FAILED', paymentId: payment.id };
       }
 
-      // If webhook payload legitimately omits amount, fall back to stored payment.amount_paise
+      // P1-19: Capture requires both amountPaise and currency from the signed payload (no fallback)
       const expectedCurrency = payment.currency.toUpperCase();
-      const receivedCurrency = (parsed.currency || expectedCurrency).toUpperCase();
-      const effectiveAmount =
-        parsed.amountPaise !== undefined ? parsed.amountPaise : payment.amount_paise;
-      const amountMismatch = effectiveAmount !== payment.amount_paise;
-      const currencyMismatch = receivedCurrency !== expectedCurrency;
+      const receivedCurrency = parsed.currency ? parsed.currency.trim().toUpperCase() : '';
+      const hasValidAmount =
+        typeof parsed.amountPaise === 'number' && Number.isFinite(parsed.amountPaise);
+      const amountMismatch = !hasValidAmount || parsed.amountPaise !== payment.amount_paise;
+      const currencyMismatch = !receivedCurrency || receivedCurrency !== expectedCurrency;
 
       if (amountMismatch || currencyMismatch) {
         this.logger.error(
-          `Payment ${payment.id} amount/currency mismatch: expected ${payment.amount_paise} ${expectedCurrency}, got ${effectiveAmount} ${receivedCurrency}`,
+          `Payment ${payment.id} amount/currency mismatch: expected ${payment.amount_paise} ${expectedCurrency}, got ${String(parsed.amountPaise)} ${receivedCurrency || 'MISSING'}`,
         );
         await tx.paymentEvent.update({
           where: { providerEventId: parsed.eventId },
