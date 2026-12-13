@@ -11,15 +11,20 @@ import {
   Video,
   ShieldCheck,
   UserCheck,
-  Loader2,
   Database,
   Sparkles,
+  FileSearch,
 } from 'lucide-react';
 import { fetchApi } from '@/lib/api';
 import { formatPaise } from '@/lib/utils';
+import { resolveAuthViewState } from '@/lib/auth-gate';
 import { useAuth } from '@/lib/auth-context';
 import { RoleGuard } from '@/components/role-guard';
 import { useToast } from '@/components/toast';
+import { Button } from '@/components/ui/button';
+import { StatusPill } from '@/components/ui/status-pill';
+import { ModalDialog } from '@/components/ui/dialog';
+import { EmptyStateCard, ErrorRetryCard, PageSkeleton } from '@/components/ui/state-panels';
 
 interface AdminStats {
   pendingDoctorsCount: number;
@@ -66,11 +71,26 @@ export default function AdminPage() {
   const queryClient = useQueryClient();
   const toast = useToast();
   const { user, isLoading: isAuthLoading } = useAuth();
-  const isAdmin = !isAuthLoading && user?.role === 'ADMIN';
+  const authViewState = resolveAuthViewState({
+    isAuthLoading,
+    isAuthenticated: Boolean(user),
+  });
+  const isAdmin = authViewState === 'authenticated' && user?.role === 'ADMIN';
   const [activeTab, setActiveTab] = useState<'stats' | 'verification' | 'ledger' | 'audit' | 'search'>('stats');
+  const [verifyDialog, setVerifyDialog] = useState<{
+    doc: PendingDoctor;
+    status: 'APPROVED' | 'REJECTED';
+  } | null>(null);
+  const [verifyReason, setVerifyReason] = useState('');
+  const [verifyReasonError, setVerifyReasonError] = useState<string | null>(null);
 
   // Stats query
-  const { data: stats, isLoading: statsLoading } = useQuery<AdminStats>({
+  const {
+    data: stats,
+    isLoading: statsLoading,
+    error: statsError,
+    refetch: refetchStats,
+  } = useQuery<AdminStats>({
     queryKey: ['admin-stats'],
     queryFn: () => fetchApi('/admin/stats'),
     enabled: isAdmin,
@@ -78,7 +98,12 @@ export default function AdminPage() {
   });
 
   // Pending doctors query
-  const { data: pendingDoctors = [], isLoading: doctorsLoading } = useQuery<PendingDoctor[]>({
+  const {
+    data: pendingDoctors = [],
+    isLoading: doctorsLoading,
+    error: doctorsError,
+    refetch: refetchDoctors,
+  } = useQuery<PendingDoctor[]>({
     queryKey: ['admin-pending-doctors'],
     enabled: isAdmin,
     queryFn: async () => {
@@ -97,14 +122,24 @@ export default function AdminPage() {
   });
 
   // Ledger entries query
-  const { data: ledgerEntries = [], isLoading: ledgersLoading } = useQuery<LedgerItem[]>({
+  const {
+    data: ledgerEntries = [],
+    isLoading: ledgersLoading,
+    error: ledgersError,
+    refetch: refetchLedgers,
+  } = useQuery<LedgerItem[]>({
     queryKey: ['admin-ledgers'],
     enabled: isAdmin,
     queryFn: () => fetchApi('/admin/ledgers'),
   });
 
   // Audit logs query
-  const { data: auditLogs = [], isLoading: auditLoading } = useQuery<AuditLogItem[]>({
+  const {
+    data: auditLogs = [],
+    isLoading: auditLoading,
+    error: auditError,
+    refetch: refetchAudit,
+  } = useQuery<AuditLogItem[]>({
     queryKey: ['admin-audit-logs'],
     enabled: isAdmin,
     queryFn: () => fetchApi('/admin/audit-logs'),
@@ -120,7 +155,14 @@ export default function AdminPage() {
     onSuccess: (_, vars) => {
       queryClient.invalidateQueries({ queryKey: ['admin-pending-doctors'] });
       queryClient.invalidateQueries({ queryKey: ['admin-stats'] });
-      toast.success(vars.status === 'APPROVED' ? 'Doctor successfully verified and activated.' : 'Doctor application rejected.');
+      toast.success(
+        vars.status === 'APPROVED'
+          ? 'Doctor successfully verified and activated.'
+          : `Doctor application rejected${vars.rejectionReason ? `: ${vars.rejectionReason}` : '.'}`,
+      );
+      setVerifyDialog(null);
+      setVerifyReason('');
+      setVerifyReasonError(null);
     },
     onError: (err: any) => {
       toast.error(`Error updating verification status: ${err.message || 'Action failed'}`);
@@ -133,9 +175,8 @@ export default function AdminPage() {
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ['admin-stats'] });
       queryClient.invalidateQueries({ queryKey: ['admin-ledgers'] });
-      toast.success(
-        res?.message || `Reconciled ${res?.reconciledCount ?? 0} stuck payment transaction(s).`,
-      );
+      const count = res?.reconciledCount ?? 0;
+      toast.success(`Payment reconciliation finished: ${count} transaction(s) reconciled.`);
     },
     onError: (err: any) => {
       toast.error(`Reconciliation error: ${err.message || 'Operation failed'}`);
@@ -161,149 +202,197 @@ export default function AdminPage() {
     },
   });
 
+  const openVerifyModal = (doc: PendingDoctor, status: 'APPROVED' | 'REJECTED') => {
+    setVerifyDialog({ doc, status });
+    setVerifyReason('');
+    setVerifyReasonError(null);
+  };
+
+  const handleConfirmVerify = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!verifyDialog) return;
+    const trimmed = verifyReason.trim();
+    if (verifyDialog.status === 'REJECTED' && trimmed.length < 3) {
+      setVerifyReasonError('Please provide a clear rejection reason (at least 3 characters).');
+      return;
+    }
+    setVerifyReasonError(null);
+    verifyMutation.mutate({
+      id: verifyDialog.doc.id,
+      status: verifyDialog.status,
+      ...(trimmed ? { rejectionReason: trimmed } : {}),
+    });
+  };
+
+  if (authViewState === 'loading') {
+    return (
+      <RoleGuard allowedRoles={['ADMIN']}>
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+          <PageSkeleton rows={4} label="Loading admin portal..." />
+        </div>
+      </RoleGuard>
+    );
+  }
+
   return (
     <RoleGuard allowedRoles={['ADMIN']}>
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">Admin Operations Portal</h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1">
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-[#132238] dark:text-white">Admin Operations Portal</h1>
+          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1">
             Doctor verification audit, double-entry financial ledger integrity, and immutable compliance logs
           </p>
         </div>
 
         {/* Tab switchers */}
-        <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs font-semibold overflow-x-auto">
-          <button
-            onClick={() => setActiveTab('stats')}
-            className={`px-3.5 py-2 rounded-lg transition-colors whitespace-nowrap ${activeTab === 'stats' ? 'bg-white dark:bg-slate-900 text-teal-600 dark:text-teal-400 shadow-sm' : 'text-slate-500'}`}
-          >
-            Overview Stats
-          </button>
-          <button
-            onClick={() => setActiveTab('verification')}
-            className={`px-3.5 py-2 rounded-lg transition-colors whitespace-nowrap ${activeTab === 'verification' ? 'bg-white dark:bg-slate-900 text-teal-600 dark:text-teal-400 shadow-sm' : 'text-slate-500'}`}
-          >
-            Verification ({pendingDoctors.length})
-          </button>
-          <button
-            onClick={() => setActiveTab('ledger')}
-            className={`px-3.5 py-2 rounded-lg transition-colors whitespace-nowrap ${activeTab === 'ledger' ? 'bg-white dark:bg-slate-900 text-teal-600 dark:text-teal-400 shadow-sm' : 'text-slate-500'}`}
-          >
-            Double-Entry Ledger
-          </button>
-          <button
-            onClick={() => setActiveTab('audit')}
-            className={`px-3.5 py-2 rounded-lg transition-colors whitespace-nowrap ${activeTab === 'audit' ? 'bg-white dark:bg-slate-900 text-teal-600 dark:text-teal-400 shadow-sm' : 'text-slate-500'}`}
-          >
-            Audit Trail
-          </button>
-          <button
-            onClick={() => setActiveTab('search')}
-            className={`px-3.5 py-2 rounded-lg transition-colors whitespace-nowrap ${activeTab === 'search' ? 'bg-white dark:bg-slate-900 text-teal-600 dark:text-teal-400 shadow-sm' : 'text-slate-500'}`}
-          >
-            Search &amp; Vector DB
-          </button>
+        <div
+          role="tablist"
+          aria-label="Admin portal sections"
+          className="flex flex-wrap items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs font-semibold w-full sm:w-auto"
+        >
+          {(
+            [
+              { id: 'stats', label: 'Overview Stats' },
+              { id: 'verification', label: `Verification (${pendingDoctors.length})` },
+              { id: 'ledger', label: 'Double-Entry Ledger' },
+              { id: 'audit', label: 'Audit Trail' },
+              { id: 'search', label: 'Search & Vector DB' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              className={`min-h-[44px] px-3.5 py-2 rounded-lg transition-colors whitespace-nowrap ${
+                activeTab === tab.id
+                  ? 'bg-white dark:bg-slate-900 text-[#14533C] dark:text-emerald-400 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-[#132238] dark:hover:text-white'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
       </div>
 
       {/* Overview Stats Tab */}
       {activeTab === 'stats' && (
         <div className="space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-            <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center gap-4">
-              <div className="p-3 bg-amber-50 dark:bg-amber-950/50 rounded-xl text-amber-600">
-                <Users className="w-6 h-6" />
+          {statsError ? (
+            <ErrorRetryCard
+              message="Failed to load platform overview statistics."
+              onRetry={() => refetchStats()}
+            />
+          ) : statsLoading ? (
+            <PageSkeleton rows={3} label="Loading overview statistics..." />
+          ) : !stats ? (
+            <EmptyStateCard
+              icon={<Users className="w-8 h-8 text-slate-400" />}
+              title="No statistics available"
+              description="Platform operational counters will appear once activity is recorded."
+            />
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center gap-4">
+                <div className="p-3 bg-amber-50 dark:bg-amber-950/50 rounded-xl text-amber-600">
+                  <Users className="w-6 h-6" aria-hidden="true" />
+                </div>
+                <div>
+                  <span className="text-xs text-slate-600 dark:text-slate-400">Pending Doctors</span>
+                  <p className="text-2xl font-bold text-[#132238] dark:text-white">
+                    {stats.pendingDoctorsCount ?? 0}
+                  </p>
+                </div>
               </div>
-              <div>
-                <span className="text-xs text-slate-500">Pending Doctors</span>
-                <p className="text-2xl font-bold text-slate-900 dark:text-white">
-                  {statsLoading ? '...' : stats?.pendingDoctorsCount ?? 0}
-                </p>
-              </div>
-            </div>
 
-            <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center gap-4">
-              <div className="p-3 bg-rose-50 dark:bg-rose-950/50 rounded-xl text-rose-600">
-                <AlertTriangle className="w-6 h-6" />
+              <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center gap-4">
+                <div className="p-3 bg-rose-50 dark:bg-rose-950/50 rounded-xl text-rose-600">
+                  <AlertTriangle className="w-6 h-6" aria-hidden="true" />
+                </div>
+                <div>
+                  <span className="text-xs text-slate-600 dark:text-slate-400">Stuck Payments (&gt;15m)</span>
+                  <p className="text-2xl font-bold text-[#132238] dark:text-white">
+                    {stats.stuckPaymentsCount ?? 0}
+                  </p>
+                </div>
               </div>
-              <div>
-                <span className="text-xs text-slate-500">Stuck Payments (&gt;15m)</span>
-                <p className="text-2xl font-bold text-slate-900 dark:text-white">
-                  {statsLoading ? '...' : stats?.stuckPaymentsCount ?? 0}
-                </p>
-              </div>
-            </div>
 
-            <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center gap-4">
-              <div className="p-3 bg-emerald-50 dark:bg-emerald-950/50 rounded-xl text-emerald-600">
-                <CreditCard className="w-6 h-6" />
+              <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center gap-4">
+                <div className="p-3 bg-emerald-50 dark:bg-emerald-950/50 rounded-xl text-[#198754] dark:text-emerald-400">
+                  <CreditCard className="w-6 h-6" aria-hidden="true" />
+                </div>
+                <div>
+                  <span className="text-xs text-slate-600 dark:text-slate-400">Total Captured Revenue</span>
+                  <p className="text-2xl font-bold text-[#198754] dark:text-emerald-400">
+                    {formatPaise(stats.totalPlatformRevenuePaise ?? 0)}
+                  </p>
+                </div>
               </div>
-              <div>
-                <span className="text-xs text-slate-500">Total Captured Revenue</span>
-                <p className="text-2xl font-bold text-emerald-600">
-                  {statsLoading ? '...' : formatPaise(stats?.totalPlatformRevenuePaise ?? 0)}
-                </p>
-              </div>
-            </div>
 
-            <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center gap-4">
-              <div className="p-3 bg-teal-50 dark:bg-teal-950/50 rounded-xl text-teal-600">
-                <Video className="w-6 h-6" />
+              <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center gap-4">
+                <div className="p-3 bg-emerald-50 dark:bg-emerald-950/50 rounded-xl text-[#14533C] dark:text-emerald-400">
+                  <Video className="w-6 h-6" aria-hidden="true" />
+                </div>
+                <div>
+                  <span className="text-xs text-slate-600 dark:text-slate-400">Active Live Consultations</span>
+                  <p className="text-2xl font-bold text-[#132238] dark:text-white">
+                    {stats.activeConsultations ?? 0}
+                  </p>
+                </div>
               </div>
-              <div>
-                <span className="text-xs text-slate-500">Active Live Consultations</span>
-                <p className="text-2xl font-bold text-slate-900 dark:text-white">
-                  {statsLoading ? '...' : stats?.activeConsultations ?? 0}
-                </p>
-              </div>
-            </div>
 
-            <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center gap-4">
-              <div className="p-3 bg-blue-50 dark:bg-blue-950/50 rounded-xl text-blue-600">
-                <ShieldCheck className="w-6 h-6" />
+              <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center gap-4">
+                <div className="p-3 bg-emerald-50 dark:bg-emerald-950/50 rounded-xl text-[#14533C] dark:text-emerald-400">
+                  <ShieldCheck className="w-6 h-6" aria-hidden="true" />
+                </div>
+                <div>
+                  <span className="text-xs text-slate-600 dark:text-slate-400">Verified Doctors</span>
+                  <p className="text-2xl font-bold text-[#132238] dark:text-white">
+                    {stats.totalDoctors ?? 0}
+                  </p>
+                </div>
               </div>
-              <div>
-                <span className="text-xs text-slate-500">Verified Doctors</span>
-                <p className="text-2xl font-bold text-slate-900 dark:text-white">
-                  {statsLoading ? '...' : stats?.totalDoctors ?? 0}
-                </p>
-              </div>
-            </div>
 
-            <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center gap-4">
-              <div className="p-3 bg-purple-50 dark:bg-purple-950/50 rounded-xl text-purple-600">
-                <UserCheck className="w-6 h-6" />
-              </div>
-              <div>
-                <span className="text-xs text-slate-500">Registered Patients</span>
-                <p className="text-2xl font-bold text-slate-900 dark:text-white">
-                  {statsLoading ? '...' : stats?.totalPatients ?? 0}
-                </p>
+              <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center gap-4">
+                <div className="p-3 bg-slate-100 dark:bg-slate-800 rounded-xl text-[#132238] dark:text-slate-200">
+                  <UserCheck className="w-6 h-6" aria-hidden="true" />
+                </div>
+                <div>
+                  <span className="text-xs text-slate-600 dark:text-slate-400">Registered Patients</span>
+                  <p className="text-2xl font-bold text-[#132238] dark:text-white">
+                    {stats.totalPatients ?? 0}
+                  </p>
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
       {/* Verification Queue */}
       {activeTab === 'verification' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">Pending Doctor Verification Applications</h2>
-            <span className="text-xs text-slate-400">Strict NMC registration check required</span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-[#132238] dark:text-white">Pending Doctor Verification Applications</h2>
+            <span className="text-xs text-slate-600 dark:text-slate-400">Strict NMC registration check required</span>
           </div>
 
-          {doctorsLoading ? (
-            <div className="p-12 text-center">
-              <Loader2 className="w-8 h-8 animate-spin text-teal-600 mx-auto" />
-            </div>
+          {doctorsError ? (
+            <ErrorRetryCard
+              message="Failed to load pending doctor verification applications."
+              onRetry={() => refetchDoctors()}
+            />
+          ) : doctorsLoading ? (
+            <PageSkeleton rows={3} label="Loading verification queue..." />
           ) : pendingDoctors.length === 0 ? (
-            <div className="p-12 text-center bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800">
-              <CheckCircle className="w-10 h-10 text-emerald-500 mx-auto mb-2" />
-              <h3 className="font-bold text-sm text-slate-700 dark:text-slate-300">All doctors verified!</h3>
-              <p className="text-xs text-slate-400 mt-1">No pending verification requests in the queue.</p>
-            </div>
+            <EmptyStateCard
+              icon={<CheckCircle className="w-8 h-8 text-[#198754]" />}
+              title="All doctors verified"
+              description="No pending verification requests in the queue."
+            />
           ) : (
             <div className="space-y-3">
               {pendingDoctors.map((doc) => (
@@ -311,35 +400,40 @@ export default function AdminPage() {
                   key={doc.id}
                   className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
                 >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <h3 className="font-bold text-base text-slate-900 dark:text-white">{doc.name}</h3>
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="font-bold text-base text-[#132238] dark:text-white">{doc.name}</h3>
                       <span className="text-xs font-mono font-semibold bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded text-slate-700 dark:text-slate-300">
                         {doc.licenseNumber}
                       </span>
+                      <StatusPill status="PENDING" />
                     </div>
-                    <p className="text-xs text-teal-600 font-semibold">{doc.specialty}</p>
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs text-[#14533C] dark:text-emerald-400 font-semibold">{doc.specialty}</p>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 break-words">
                       Email: {doc.email} • Experience: {doc.yearsOfExperience} Years • Submitted: {doc.submittedAt}
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2 pt-2 sm:pt-0">
-                    <button
-                      onClick={() => verifyMutation.mutate({ id: doc.id, status: 'REJECTED', rejectionReason: 'Documentation mismatch' })}
+                  <div className="flex flex-wrap items-center gap-2 pt-2 sm:pt-0 w-full sm:w-auto">
+                    <Button
+                      type="button"
+                      variant="danger"
+                      onClick={() => openVerifyModal(doc, 'REJECTED')}
                       disabled={verifyMutation.isPending}
-                      className="px-4 py-2 rounded-xl border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-400 hover:bg-rose-50 text-xs font-semibold transition-colors disabled:opacity-50"
+                      className="flex-1 sm:flex-initial"
                     >
                       Reject
-                    </button>
-                    <button
-                      onClick={() => verifyMutation.mutate({ id: doc.id, status: 'APPROVED' })}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      onClick={() => openVerifyModal(doc, 'APPROVED')}
                       disabled={verifyMutation.isPending}
-                      className="px-5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs shadow-sm transition-colors flex items-center gap-1.5 disabled:opacity-50"
+                      className="flex-1 sm:flex-initial"
                     >
-                      <CheckCircle className="w-3.5 h-3.5" />
-                      Approve & Verify
-                    </button>
+                      <CheckCircle className="w-4 h-4" aria-hidden="true" />
+                      <span>Approve &amp; Verify</span>
+                    </Button>
                   </div>
                 </div>
               ))}
@@ -351,35 +445,41 @@ export default function AdminPage() {
       {/* Ledger Explorer */}
       {activeTab === 'ledger' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-bold text-slate-900 dark:text-white">Double-Entry Ledger Integrity</h2>
-              <p className="text-xs text-slate-400">
-                Invariant: <span className="font-mono text-emerald-600">Debits === Credits</span> in integer paise
+              <h2 className="text-base font-bold text-[#132238] dark:text-white">Double-Entry Ledger Integrity</h2>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                Invariant: <span className="font-mono text-[#198754] dark:text-emerald-400">Debits === Credits</span> in integer paise
               </p>
             </div>
-            <button
+            <Button
+              type="button"
+              variant="secondary"
               onClick={() => reconcileMutation.mutate()}
-              disabled={reconcileMutation.isPending}
-              className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5 transition-colors disabled:opacity-50"
+              loading={reconcileMutation.isPending}
             >
-              <RotateCcw className={`w-3.5 h-3.5 text-teal-600 ${reconcileMutation.isPending ? 'animate-spin' : ''}`} />
-              Run Reconciliation Job
-            </button>
+              <RotateCcw className={`w-4 h-4 text-[#14533C] dark:text-emerald-400 ${reconcileMutation.isPending ? 'animate-spin' : ''}`} aria-hidden="true" />
+              <span>Run Reconciliation Job</span>
+            </Button>
           </div>
 
-          {ledgersLoading ? (
-            <div className="p-12 text-center">
-              <Loader2 className="w-8 h-8 animate-spin text-teal-600 mx-auto" />
-            </div>
+          {ledgersError ? (
+            <ErrorRetryCard
+              message="Failed to load double-entry ledger entries."
+              onRetry={() => refetchLedgers()}
+            />
+          ) : ledgersLoading ? (
+            <PageSkeleton rows={4} label="Loading double-entry ledger..." />
           ) : ledgerEntries.length === 0 ? (
-            <div className="p-12 text-center bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800">
-              <p className="text-xs text-slate-400">No ledger transactions recorded yet.</p>
-            </div>
+            <EmptyStateCard
+              icon={<CreditCard className="w-8 h-8 text-slate-400" />}
+              title="No ledger transactions recorded yet"
+              description="Double-entry settlement postings appear here once payments or refunds settle."
+            />
           ) : (
             <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
               <table className="w-full text-left text-xs text-slate-600 dark:text-slate-300">
-                <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 font-bold text-slate-800 dark:text-slate-200">
+                <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 font-bold text-[#132238] dark:text-slate-200">
                   <tr>
                     <th className="p-3.5">Reference</th>
                     <th className="p-3.5">Description</th>
@@ -392,24 +492,24 @@ export default function AdminPage() {
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {ledgerEntries.map((entry) => (
                     <tr key={entry.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40 font-mono text-[11px]">
-                      <td className="p-3.5 font-semibold text-teal-600">{entry.reference}</td>
+                      <td className="p-3.5 font-semibold text-[#14533C] dark:text-emerald-400">{entry.reference}</td>
                       <td className="p-3.5 font-sans">{entry.description}</td>
-                      <td className="p-3.5 font-sans font-medium text-slate-800 dark:text-slate-200">{entry.accountType}</td>
+                      <td className="p-3.5 font-sans font-medium text-[#132238] dark:text-slate-200">{entry.accountType}</td>
                       <td className="p-3.5">
                         <span
                           className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                             entry.entryType === 'CREDIT'
                               ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                              : 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
+                              : 'bg-slate-100 text-[#132238] dark:bg-slate-800 dark:text-slate-200'
                           }`}
                         >
                           {entry.entryType}
                         </span>
                       </td>
-                      <td className="p-3.5 font-bold text-slate-900 dark:text-white">
+                      <td className="p-3.5 font-bold text-[#132238] dark:text-white">
                         {formatPaise(entry.amountPaise)}
                       </td>
-                      <td className="p-3.5 text-slate-400 font-sans">
+                      <td className="p-3.5 text-slate-500 font-sans">
                         {new Date(entry.createdAt).toLocaleDateString()}
                       </td>
                     </tr>
@@ -426,23 +526,28 @@ export default function AdminPage() {
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-base font-bold text-slate-900 dark:text-white">Immutable Security & PHI Read Audit Trail</h2>
-              <p className="text-xs text-slate-400">All data mutations and medical record reads are logged</p>
+              <h2 className="text-base font-bold text-[#132238] dark:text-white">Immutable Security & PHI Read Audit Trail</h2>
+              <p className="text-xs text-slate-600 dark:text-slate-400">All data mutations and medical record reads are logged</p>
             </div>
           </div>
 
-          {auditLoading ? (
-            <div className="p-12 text-center">
-              <Loader2 className="w-8 h-8 animate-spin text-teal-600 mx-auto" />
-            </div>
+          {auditError ? (
+            <ErrorRetryCard
+              message="Failed to load audit trail logs."
+              onRetry={() => refetchAudit()}
+            />
+          ) : auditLoading ? (
+            <PageSkeleton rows={4} label="Loading audit trail..." />
           ) : auditLogs.length === 0 ? (
-            <div className="p-12 text-center bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800">
-              <p className="text-xs text-slate-400">No audit logs recorded yet.</p>
-            </div>
+            <EmptyStateCard
+              icon={<FileSearch className="w-8 h-8 text-slate-400" />}
+              title="No audit logs recorded yet"
+              description="Security and PHI read events are recorded automatically."
+            />
           ) : (
             <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
               <table className="w-full text-left text-xs text-slate-600 dark:text-slate-300">
-                <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 font-bold text-slate-800 dark:text-slate-200">
+                <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 font-bold text-[#132238] dark:text-slate-200">
                   <tr>
                     <th className="p-3.5">Timestamp</th>
                     <th className="p-3.5">Action</th>
@@ -454,15 +559,15 @@ export default function AdminPage() {
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {auditLogs.map((log) => (
                     <tr key={log.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40 font-mono text-[11px]">
-                      <td className="p-3.5 text-slate-400">
+                      <td className="p-3.5 text-slate-500">
                         {new Date(log.createdAt || log.timestamp || Date.now()).toLocaleString()}
                       </td>
                       <td className="p-3.5">
-                        <span className="font-bold text-teal-600">{log.action}</span>
+                        <span className="font-bold text-[#14533C] dark:text-emerald-400">{log.action}</span>
                       </td>
-                      <td className="p-3.5 text-slate-800 dark:text-slate-200 font-sans">{log.actor}</td>
+                      <td className="p-3.5 text-[#132238] dark:text-slate-200 font-sans">{log.actor}</td>
                       <td className="p-3.5 font-sans">{log.resource}</td>
-                      <td className="p-3.5 text-slate-400">{log.ip}</td>
+                      <td className="p-3.5 text-slate-500">{log.ip}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -477,55 +582,64 @@ export default function AdminPage() {
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <Database className="w-4 h-4 text-teal-600" aria-hidden="true" />
+              <h2 className="text-base font-bold text-[#132238] dark:text-white flex items-center gap-2">
+                <Database className="w-4 h-4 text-[#14533C] dark:text-emerald-400" aria-hidden="true" />
                 <span>Elasticsearch (Lucene) &amp; pgvector HNSW Indexes</span>
               </h2>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-600 dark:text-slate-400">
                 Real-time synchronization for semantic symptom discovery and clinical knowledge RAG
               </p>
             </div>
-            <button
+            <Button
               type="button"
+              variant="primary"
               onClick={() => reindexSearchMutation.mutate()}
-              disabled={reindexSearchMutation.isPending}
-              className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-sm flex items-center gap-1.5 disabled:opacity-50"
+              loading={reindexSearchMutation.isPending}
             >
-              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+              <Sparkles className="w-4 h-4" aria-hidden="true" />
               <span>{reindexSearchMutation.isPending ? 'Reindexing...' : 'Rebuild Vector & Search Index'}</span>
-            </button>
+            </Button>
           </div>
 
-          {searchStatusQuery.isLoading ? (
-            <div className="p-12 text-center">
-              <Loader2 className="w-8 h-8 animate-spin text-teal-600 mx-auto" />
-            </div>
+          {searchStatusQuery.error ? (
+            <ErrorRetryCard
+              message="Failed to inspect search and vector index health."
+              onRetry={() => searchStatusQuery.refetch()}
+            />
+          ) : searchStatusQuery.isLoading ? (
+            <PageSkeleton rows={2} label="Loading search index metrics..." />
+          ) : !searchStatusQuery.data ? (
+            <EmptyStateCard
+              icon={<Database className="w-8 h-8 text-slate-400" />}
+              title="No index telemetry available"
+              description="Run a reindex to populate search and vector index metrics."
+            />
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5">
-                <span className="text-xs text-slate-400 font-semibold">Active Hybrid Engine</span>
-                <p className="text-sm font-mono font-bold text-teal-700 dark:text-teal-300">
+                <span className="text-xs text-slate-600 dark:text-slate-400 font-semibold">Active Hybrid Engine</span>
+                <p className="text-sm font-mono font-bold text-[#14533C] dark:text-emerald-300">
                   {searchStatusQuery.data?.engine || 'pgvector-hybrid'}
                 </p>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-slate-600 dark:text-slate-400">
                   Lucene/ES Connected: {searchStatusQuery.data?.searchEngine?.connected ? 'Yes' : 'Fallback (Postgres tsvector + pg_trgm)'}
                 </p>
               </div>
               <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5">
-                <span className="text-xs text-slate-400 font-semibold">Vector Index (pgvector)</span>
-                <p className="text-lg font-bold text-slate-900 dark:text-white">
+                <span className="text-xs text-slate-600 dark:text-slate-400 font-semibold">Vector Index (pgvector)</span>
+                <p className="text-lg font-bold text-[#132238] dark:text-white">
                   {searchStatusQuery.data?.indexes?.indexedDoctors ?? 0} / {searchStatusQuery.data?.indexes?.verifiedActiveDoctors ?? 0} Doctors
                 </p>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-slate-600 dark:text-slate-400">
                   {searchStatusQuery.data?.vectorDatabase?.indexType} • {searchStatusQuery.data?.vectorDatabase?.dimensions || 384}-d
                 </p>
               </div>
               <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5">
-                <span className="text-xs text-slate-400 font-semibold">Clinical RAG Knowledge Chunks</span>
-                <p className="text-lg font-bold text-slate-900 dark:text-white">
+                <span className="text-xs text-slate-600 dark:text-slate-400 font-semibold">Clinical RAG Knowledge Chunks</span>
+                <p className="text-lg font-bold text-[#132238] dark:text-white">
                   {searchStatusQuery.data?.indexes?.knowledgeChunks ?? 0} Chunks
                 </p>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-slate-600 dark:text-slate-400">
                   PostgreSQL `ai_knowledge_chunks` HNSW + GIN
                 </p>
               </div>
@@ -533,6 +647,73 @@ export default function AdminPage() {
           )}
         </div>
       )}
+
+      <ModalDialog
+        open={Boolean(verifyDialog)}
+        onClose={() => !verifyMutation.isPending && setVerifyDialog(null)}
+        titleId="admin-verify-dialog-title"
+        title={
+          verifyDialog?.status === 'APPROVED'
+            ? `Approve ${verifyDialog.doc.name}`
+            : `Reject ${verifyDialog?.doc.name ?? 'Doctor Application'}`
+        }
+      >
+        {verifyDialog && (
+          <form onSubmit={handleConfirmVerify} className="space-y-4 text-xs">
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-1">
+              <p className="font-bold text-[#132238] dark:text-white">{verifyDialog.doc.name}</p>
+              <p className="text-slate-600 dark:text-slate-300">
+                Specialty: {verifyDialog.doc.specialty} • License: <span className="font-mono">{verifyDialog.doc.licenseNumber}</span>
+              </p>
+            </div>
+
+            <div>
+              <label htmlFor="verify-reason" className="block font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                {verifyDialog.status === 'REJECTED' ? 'Rejection Reason (Required)' : 'Verification Note (Optional)'}
+              </label>
+              <textarea
+                id="verify-reason"
+                rows={3}
+                value={verifyReason}
+                onChange={(e) => {
+                  setVerifyReason(e.target.value);
+                  setVerifyReasonError(null);
+                }}
+                aria-describedby={verifyReasonError ? 'verify-reason-error' : undefined}
+                placeholder={
+                  verifyDialog.status === 'REJECTED'
+                    ? 'e.g. Medical registration number could not be matched on NMC registry'
+                    : 'e.g. NMC registration verified against state medical council'
+                }
+                className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-[#132238] dark:text-white"
+              />
+              {verifyReasonError && (
+                <p id="verify-reason-error" role="alert" className="text-rose-700 dark:text-rose-300 font-medium mt-1">
+                  {verifyReasonError}
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-1">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={verifyMutation.isPending}
+                onClick={() => setVerifyDialog(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant={verifyDialog.status === 'REJECTED' ? 'danger' : 'primary'}
+                loading={verifyMutation.isPending}
+              >
+                {verifyDialog.status === 'REJECTED' ? 'Confirm Rejection' : 'Confirm Approval'}
+              </Button>
+            </div>
+          </form>
+        )}
+      </ModalDialog>
     </div>
     </RoleGuard>
   );
