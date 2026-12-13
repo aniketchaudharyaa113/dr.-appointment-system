@@ -8,6 +8,7 @@ MediBook FastAPI AI Service
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 import hmac
 import os
 from typing import Any, Dict, List, Optional
@@ -21,14 +22,43 @@ from rag import get_rag_store
 from triage_model import check_emergency_rules, get_triage_model, infer_specialty
 
 
-app = FastAPI(title="MediBook AI Service", version="2.0.0")
+def is_explicit_test_mode() -> bool:
+    return (
+        os.getenv("AI_TEST_MODE", "").strip().lower() in {"1", "true", "yes"}
+        or os.getenv("NODE_ENV", "").strip().lower() == "test"
+    )
+
+
+def validate_startup_security() -> None:
+    token = os.getenv("AI_INTERNAL_TOKEN", "").strip()
+    if not token and not is_explicit_test_mode():
+        raise RuntimeError(
+            "AI_INTERNAL_TOKEN must be configured before starting the AI service"
+        )
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    validate_startup_security()
+    yield
+
+
+app = FastAPI(title="MediBook AI Service", version="2.0.0", lifespan=lifespan)
 
 
 def verify_internal_service(x_internal_token: Optional[str] = Header(default=None)):
-    expected = os.getenv("AI_INTERNAL_TOKEN", "")
-    if expected:
-        if not x_internal_token or not hmac.compare_digest(x_internal_token, expected):
-            raise HTTPException(status_code=401, detail="Invalid or missing internal service token")
+    expected = os.getenv("AI_INTERNAL_TOKEN", "").strip()
+    provided = (x_internal_token or "").strip()
+    if not expected or not provided:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or missing internal service token",
+        )
+    if not hmac.compare_digest(provided, expected):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or missing internal service token",
+        )
 
 
 def verify_doctor_caller(
@@ -77,7 +107,7 @@ def health():
     }
 
 
-@app.get("/evals/triage")
+@app.get("/evals/triage", dependencies=[Depends(verify_internal_service)])
 def triage_eval_summary():
     model = get_triage_model()
     return model.eval_report

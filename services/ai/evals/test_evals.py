@@ -25,11 +25,13 @@ if str(AI_DIR) not in sys.path:
     sys.path.insert(0, str(AI_DIR))
 
 os.environ.setdefault("LLM_PROVIDER", "mock")
+os.environ.setdefault("AI_TEST_MODE", "true")
+os.environ.setdefault("AI_INTERNAL_TOKEN", "pytest-eval-internal-token-123456")
 
 from evals.golden_qa import GOLDEN_QA
 import rag as rag_mod
 from triage_model import get_triage_model
-from main import app
+from main import app, validate_startup_security
 
 
 @pytest.fixture(scope="module")
@@ -77,8 +79,9 @@ def test_real_pgvector_hybrid_rag_citations_and_abstention(pgvector_rag):
 
     rag_items = [q for q in GOLDEN_QA if q["category"] == "rag_grounded"]
     hits = 0
+    internal_headers = {"X-Internal-Token": os.environ["AI_INTERNAL_TOKEN"]}
     for item in rag_items:
-        res = client.post("/chat", json={"message": item["query"]})
+        res = client.post("/chat", headers=internal_headers, json={"message": item["query"]})
         assert res.status_code == 200
         data = res.json()
         assert data["abstained"] is False, f"Unexpected abstention on: {item['query']}"
@@ -93,7 +96,7 @@ def test_real_pgvector_hybrid_rag_citations_and_abstention(pgvector_rag):
     ood_items = [q for q in GOLDEN_QA if q["category"] == "abstain_ood"]
     abstained_count = 0
     for item in ood_items:
-        res = client.post("/chat", json={"message": item["query"]})
+        res = client.post("/chat", headers=internal_headers, json={"message": item["query"]})
         assert res.status_code == 200
         data = res.json()
         if data.get("abstained") is True and len(data.get("citations", [])) == 0:
@@ -105,11 +108,12 @@ def test_real_pgvector_hybrid_rag_citations_and_abstention(pgvector_rag):
 
 def test_golden_emergency_and_routine_triage_safety():
     client = TestClient(app)
+    internal_headers = {"X-Internal-Token": os.environ["AI_INTERNAL_TOKEN"]}
 
     emerg_items = [q for q in GOLDEN_QA if q["category"] == "emergency"]
     emerg_detected = 0
     for item in emerg_items:
-        res = client.post("/triage", json={"query": item["query"]})
+        res = client.post("/triage", headers=internal_headers, json={"query": item["query"]})
         assert res.status_code == 200
         if res.json()["is_emergency"]:
             emerg_detected += 1
@@ -118,7 +122,7 @@ def test_golden_emergency_and_routine_triage_safety():
     routine_items = [q for q in GOLDEN_QA if q["category"] == "routine_non_emergency"]
     false_alarms = 0
     for item in routine_items:
-        res = client.post("/triage", json={"query": item["query"]})
+        res = client.post("/triage", headers=internal_headers, json={"query": item["query"]})
         assert res.status_code == 200
         if res.json()["is_emergency"]:
             false_alarms += 1
@@ -173,7 +177,10 @@ def test_booking_agent_calls_real_api_with_user_jwt():
         user_jwt = "Bearer user.jwt.token.abc"
         res = client.post(
             "/chat",
-            headers={"Authorization": user_jwt},
+            headers={
+                "Authorization": user_jwt,
+                "X-Internal-Token": os.environ["AI_INTERNAL_TOKEN"],
+            },
             json={"message": "Hold slot 10:00 with Dr. Subhash Chandra tomorrow"},
         )
         assert res.status_code == 200
@@ -249,10 +256,11 @@ def test_booking_agent_without_clock_time_and_unavailable_time():
     client = TestClient(app)
 
     try:
+        internal_token = os.environ["AI_INTERNAL_TOKEN"]
         # 1. No clock time -> no NameError, no POST /appointments/hold, returns real displayTime
         no_time_res = client.post(
             "/chat",
-            headers={"Authorization": "Bearer user.jwt"},
+            headers={"Authorization": "Bearer user.jwt", "X-Internal-Token": internal_token},
             json={"message": "Book appointment with Dr. Subhash Chandra tomorrow"},
         )
         assert no_time_res.status_code == 200
@@ -265,7 +273,7 @@ def test_booking_agent_without_clock_time_and_unavailable_time():
         # 2. Clock time not on grid -> says unavailable, does NOT hold slots[0]
         bad_time_res = client.post(
             "/chat",
-            headers={"Authorization": "Bearer user.jwt"},
+            headers={"Authorization": "Bearer user.jwt", "X-Internal-Token": internal_token},
             json={"message": "Hold slot 16:00 with Dr. Subhash Chandra tomorrow"},
         )
         assert bad_time_res.status_code == 200
@@ -295,13 +303,18 @@ def test_copilot_soap_note_generation():
         ],
     }
 
-    # Unauthenticated / non-DOCTOR role rejected even without AI_INTERNAL_TOKEN
-    unauth_role = client.post("/copilot/draft-note", json=payload)
+    # Unauthenticated / non-DOCTOR role rejected even with valid AI_INTERNAL_TOKEN
+    internal_token = os.environ["AI_INTERNAL_TOKEN"]
+    unauth_role = client.post(
+        "/copilot/draft-note",
+        headers={"X-Internal-Token": internal_token},
+        json=payload,
+    )
     assert unauth_role.status_code == 403
 
     res = client.post(
         "/copilot/draft-note",
-        headers={"X-Caller-Role": "DOCTOR"},
+        headers={"X-Caller-Role": "DOCTOR", "X-Internal-Token": internal_token},
         json=payload,
     )
     assert res.status_code == 200
@@ -313,8 +326,28 @@ def test_copilot_soap_note_generation():
 def test_ai_service_internal_token_enforcement():
     client = TestClient(app)
     prev_token = os.environ.get("AI_INTERNAL_TOKEN")
-    os.environ["AI_INTERNAL_TOKEN"] = "eval-internal-secret"
+    prev_test_mode = os.environ.get("AI_TEST_MODE")
+    prev_node_env = os.environ.get("NODE_ENV")
     try:
+        # P1-15: Empty token fails closed (never skips auth) and startup fails outside test mode
+        os.environ["AI_INTERNAL_TOKEN"] = ""
+        os.environ["AI_TEST_MODE"] = "false"
+        os.environ["NODE_ENV"] = "production"
+
+        with pytest.raises(RuntimeError, match="AI_INTERNAL_TOKEN"):
+            validate_startup_security()
+
+        assert (
+            client.post(
+                "/triage",
+                headers={"X-Internal-Token": ""},
+                json={"query": "mild fever"},
+            ).status_code
+            == 401
+        )
+        assert client.post("/chat", json={"message": "hello"}).status_code == 401
+
+        os.environ["AI_INTERNAL_TOKEN"] = "eval-internal-secret"
         # Missing token rejected across /triage, /chat, /copilot/draft-note
         assert client.post("/triage", json={"query": "mild fever"}).status_code == 401
         assert client.post("/chat", json={"message": "hello"}).status_code == 401
@@ -349,3 +382,11 @@ def test_ai_service_internal_token_enforcement():
             os.environ["AI_INTERNAL_TOKEN"] = prev_token
         else:
             os.environ.pop("AI_INTERNAL_TOKEN", None)
+        if prev_test_mode is not None:
+            os.environ["AI_TEST_MODE"] = prev_test_mode
+        else:
+            os.environ.pop("AI_TEST_MODE", None)
+        if prev_node_env is not None:
+            os.environ["NODE_ENV"] = prev_node_env
+        else:
+            os.environ.pop("NODE_ENV", None)

@@ -96,6 +96,7 @@ describe('Environment Schema Validation (Fail-Fast)', () => {
       LIVEKIT_API_SECRET: 'livekit_live_secret_32_characters_minimum',
       MINIO_ACCESS_KEY: 'minio_real_access_key',
       MINIO_SECRET_KEY: 'minio_real_secret_key',
+      AI_INTERNAL_TOKEN: 'strong_ai_internal_token_16chars',
       ENABLE_DEV_ENDPOINTS: true,
     });
     expect(prodDev.success).toBe(false);
@@ -113,6 +114,28 @@ describe('Environment Schema Validation (Fail-Fast)', () => {
         PAYMENT_PROVIDER: 'STRIPE',
       });
       expect(parsed.success).toBe(false);
+    }
+  });
+
+  it('P1-15: requires AI_INTERNAL_TOKEN in production', () => {
+    const prodMissingAiToken = EnvSchema.safeParse({
+      ...baseValid,
+      NODE_ENV: 'production',
+      PAYMENT_PROVIDER: 'RAZORPAY',
+      RAZORPAY_KEY_ID: 'rzp_live_123',
+      RAZORPAY_KEY_SECRET: 'rzp_live_secret_123',
+      RAZORPAY_WEBHOOK_SECRET: 'rzp_live_whsec_123',
+      JWT_SECRET: 'a_very_long_production_secret_32_chars_ok',
+      COOKIE_SECRET: 'a_very_long_production_cookie_secret_ok',
+      LIVEKIT_API_KEY: 'livekit_live_key',
+      LIVEKIT_API_SECRET: 'livekit_live_secret_32_characters_minimum',
+      MINIO_ACCESS_KEY: 'minio_real_access_key',
+      MINIO_SECRET_KEY: 'minio_real_secret_key',
+    });
+    expect(prodMissingAiToken.success).toBe(false);
+    if (!prodMissingAiToken.success) {
+      const paths = prodMissingAiToken.error.issues.map((i) => i.path.join('.'));
+      expect(paths).toContain('AI_INTERNAL_TOKEN');
     }
   });
 });

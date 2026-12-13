@@ -59,7 +59,10 @@ export class AiClientService {
   }
 
   private buildInternalHeaders(extra?: Record<string, string>): Record<string, string> {
-    const token = process.env.AI_INTERNAL_TOKEN;
+    const token = process.env.AI_INTERNAL_TOKEN?.trim();
+    if (!token && process.env.NODE_ENV === 'production') {
+      throw new Error('AI_INTERNAL_TOKEN must be configured in production');
+    }
     return {
       'Content-Type': 'application/json',
       ...(token ? { 'x-internal-token': token } : {}),

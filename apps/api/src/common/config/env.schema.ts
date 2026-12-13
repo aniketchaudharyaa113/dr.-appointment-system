@@ -95,6 +95,14 @@ export const EnvSchema = z
         });
       }
 
+      if (!data.AI_INTERNAL_TOKEN || data.AI_INTERNAL_TOKEN.trim().length < 16) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['AI_INTERNAL_TOKEN'],
+          message: 'AI_INTERNAL_TOKEN (>= 16 chars) is required when NODE_ENV=production',
+        });
+      }
+
       const weakSecrets: Array<[keyof typeof data, string[]]> = [
         ['JWT_SECRET', ['medibook-production-jwt-secret-key-32chars-min', 'changeme']],
         ['COOKIE_SECRET', ['medibook-super-secure-cookie-secret-32-chars', 'changeme']],

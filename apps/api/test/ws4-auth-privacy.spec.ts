@@ -47,6 +47,7 @@ describe('WS4: Auth, Privacy, Env & Ambulance Hardening (B5, B15, B20, B23)', ()
       LIVEKIT_API_SECRET: 'livekit_live_secret_32_characters_minimum',
       MINIO_ACCESS_KEY: 'minio_real_access_key',
       MINIO_SECRET_KEY: 'minio_real_secret_key',
+      AI_INTERNAL_TOKEN: 'strong_ai_internal_token_16chars',
     };
 
     const parsedFalse = EnvSchema.safeParse({
