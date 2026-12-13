@@ -370,4 +370,84 @@ describe('Slice 4: Real Ambulance Dispatch, 20s Timeout Reassignment, Atomic Acc
     sockA.disconnect();
     sockB.disconnect();
   });
+
+  it('P1-16: enforces 1 active trip per driver, strict status state machine, and telemetry jump limits', async () => {
+    const patientA = await seedPatient(ctx.prisma, 'p1-16-a@test.com');
+    const patientB = await seedPatient(ctx.prisma, 'p1-16-b@test.com');
+    const driver = await seedDriver(
+      ctx,
+      'p1-16-driver@test.com',
+      'Single Trip Driver',
+      'WB-01-ONE-1',
+    );
+
+    await ambulanceService.updateDriverLocation(
+      driver.user.id,
+      22.5512,
+      88.3524,
+      true,
+    );
+
+    // Telemetry teleport across town (> 20km in < 1s) is rejected
+    await expect(
+      ambulanceService.updateDriverLocation(driver.user.id, 22.8, 88.6, true),
+    ).rejects.toThrow(/Telemetry jump rejected/i);
+
+    // Dispatch two concurrent patients against 1 online driver: only 1 gets offered to driver
+    const [rA, rB] = await Promise.all([
+      ambulanceService.createRequest(
+        patientA.id,
+        22.5512,
+        88.3524,
+        'Park Street A',
+        15000,
+      ),
+      ambulanceService.createRequest(
+        patientB.id,
+        22.552,
+        88.353,
+        'Park Street B',
+        15000,
+      ),
+    ]);
+
+    const offeredReqs = [rA.request, rB.request].filter((r) => r.status === 'OFFERED');
+    const queuedReqs = [rA.request, rB.request].filter((r) => r.status === 'REQUESTED');
+    expect(offeredReqs).toHaveLength(1);
+    expect(queuedReqs).toHaveLength(1);
+    expect(offeredReqs[0].driverId).toBe(driver.profile.id);
+    expect(queuedReqs[0].driverId).toBeNull();
+
+    // DB partial unique index idx_ambulance_driver_active forbids assigning same driver twice
+    await expect(
+      ctx.prisma.ambulanceRequest.update({
+        where: { id: queuedReqs[0].id },
+        data: { driverId: driver.profile.id, status: 'OFFERED' },
+      }),
+    ).rejects.toThrow();
+
+    // Driver accepts offered trip
+    const primaryReq = offeredReqs[0];
+    await ambulanceService.acceptRequest(primaryReq.id, driver.user.id);
+
+    // Illegal jump ACCEPTED -> COMPLETED rejected with 409
+    await expect(
+      ambulanceService.updateTripStatus(primaryReq.id, driver.user.id, 'COMPLETED'),
+    ).rejects.toThrow(/Invalid trip status transition/i);
+
+    // Legal chain: EN_ROUTE -> ARRIVED -> COMPLETED
+    await ambulanceService.updateTripStatus(primaryReq.id, driver.user.id, 'EN_ROUTE');
+    await ambulanceService.updateTripStatus(primaryReq.id, driver.user.id, 'ARRIVED');
+    await ambulanceService.updateTripStatus(primaryReq.id, driver.user.id, 'COMPLETED');
+
+    // Cannot revive COMPLETED back to EN_ROUTE or cancel COMPLETED trip
+    await expect(
+      ambulanceService.updateTripStatus(primaryReq.id, driver.user.id, 'EN_ROUTE'),
+    ).rejects.toThrow(/Invalid trip status transition/i);
+
+    const primaryPatientId = primaryReq.patientId;
+    await expect(
+      ambulanceService.cancelRequest(primaryReq.id, primaryPatientId, 'PATIENT'),
+    ).rejects.toThrow(/cannot be cancelled/i);
+  });
 });

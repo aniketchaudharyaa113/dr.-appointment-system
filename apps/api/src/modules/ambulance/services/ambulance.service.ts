@@ -79,10 +79,17 @@ export const KOLKATA_HOSPITALS: HospitalInfo[] = [
 ];
 
 const ALLOWED_TRIP_TRANSITIONS: Record<string, string[]> = {
-  ACCEPTED: ['EN_ROUTE', 'ARRIVED', 'COMPLETED'],
-  EN_ROUTE: ['ARRIVED', 'COMPLETED'],
+  ACCEPTED: ['EN_ROUTE'],
+  EN_ROUTE: ['ARRIVED'],
   ARRIVED: ['COMPLETED'],
 };
+
+const ACTIVE_TRIP_STATUSES = [
+  'OFFERED',
+  'ACCEPTED',
+  'EN_ROUTE',
+  'ARRIVED',
+] as const;
 
 @Injectable()
 export class AmbulanceService implements OnModuleDestroy {
@@ -270,6 +277,43 @@ export class AmbulanceService implements OnModuleDestroy {
       throw new NotFoundException('Ambulance driver profile not found');
     }
 
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng) ||
+      lat < -90 ||
+      lat > 90 ||
+      lng < -180 ||
+      lng > 180
+    ) {
+      throw new BadRequestException('Invalid telemetry coordinates');
+    }
+
+    if (
+      driver.isOnline &&
+      driver.lastLat !== null &&
+      driver.lastLng !== null &&
+      driver.lastHeartbeatAt
+    ) {
+      const elapsedSeconds = Math.max(
+        1,
+        (Date.now() - driver.lastHeartbeatAt.getTime()) / 1000,
+      );
+      if (elapsedSeconds <= 300) {
+        const jumpKm = this.calculateHaversineDistanceKm(
+          Number(driver.lastLat),
+          Number(driver.lastLng),
+          lat,
+          lng,
+        );
+        const maxJumpKm = Math.max(5, (elapsedSeconds / 3600) * 180 + 5);
+        if (jumpKm > maxJumpKm) {
+          throw new BadRequestException(
+            `Telemetry jump rejected: ${jumpKm.toFixed(1)} km exceeds ${maxJumpKm.toFixed(1)} km limit`,
+          );
+        }
+      }
+    }
+
     await this.prisma.ambulanceDriverProfile.update({
       where: { id: driver.id },
       data: {
@@ -402,36 +446,81 @@ export class AmbulanceService implements OnModuleDestroy {
       this.logger.error(`Redis GEO lookup error: ${err}`);
     }
 
-    const matchedDriver = nearestDrivers[0];
-    let etaSeconds: number | null = null;
-    let initialStatus: 'REQUESTED' | 'OFFERED' = 'REQUESTED';
+    const candidateIds = nearestDrivers.map((d) => d.driverId);
 
-    if (matchedDriver) {
-      initialStatus = 'OFFERED';
-      etaSeconds = Math.max(
-        120,
-        Math.round((matchedDriver.distanceKm / 30) * 3600),
-      );
+    const createAttempt = async (allowDriverAssign: boolean) =>
+      this.prisma.$transaction(async (tx) => {
+        let freeCandidate: { driverId: string; distanceKm: number } | undefined;
+        if (allowDriverAssign && candidateIds.length > 0) {
+          const busyDriverRows = await tx.ambulanceRequest.findMany({
+            where: {
+              driverId: { in: candidateIds },
+              status: { in: [...ACTIVE_TRIP_STATUSES] },
+            },
+            select: { driverId: true },
+          });
+          const busyIds = new Set(busyDriverRows.map((b) => b.driverId));
+          freeCandidate = nearestDrivers.find((d) => !busyIds.has(d.driverId));
+        }
+
+        const etaSeconds = freeCandidate
+          ? Math.max(120, Math.round((freeCandidate.distanceKm / 30) * 3600))
+          : null;
+        const initialStatus: 'REQUESTED' | 'OFFERED' = freeCandidate
+          ? 'OFFERED'
+          : 'REQUESTED';
+
+        const created = await tx.ambulanceRequest.create({
+          data: {
+            patientId,
+            driverId: freeCandidate ? freeCandidate.driverId : null,
+            pickupLat,
+            pickupLng,
+            pickupAddress,
+            status: initialStatus,
+            etaSeconds,
+          },
+          include: {
+            driver: {
+              include: {
+                user: { select: { id: true, name: true, phone: true } },
+              },
+            },
+          },
+        });
+        return { request: created, matchedDriver: freeCandidate };
+      });
+
+    let request;
+    let matchedDriver;
+    try {
+      const res = await createAttempt(true);
+      request = res.request;
+      matchedDriver = res.matchedDriver;
+    } catch (err: any) {
+      if (err?.code === 'P2002') {
+        const existingPatientReq = await this.prisma.ambulanceRequest.findFirst({
+          where: {
+            patientId,
+            status: { in: ['REQUESTED', ...ACTIVE_TRIP_STATUSES] },
+          },
+          select: { id: true },
+        });
+        if (existingPatientReq) {
+          throw new ConflictException(
+            'You already have an active emergency ambulance request in progress',
+          );
+        }
+        // Driver was concurrently claimed on idx_ambulance_driver_active -> queue without driver
+        const res = await createAttempt(false);
+        request = res.request;
+        matchedDriver = res.matchedDriver;
+      } else {
+        throw err;
+      }
     }
 
-    const request = await this.prisma.ambulanceRequest.create({
-      data: {
-        patientId,
-        driverId: matchedDriver ? matchedDriver.driverId : null,
-        pickupLat,
-        pickupLng,
-        pickupAddress,
-        status: initialStatus,
-        etaSeconds,
-      },
-      include: {
-        driver: {
-          include: {
-            user: { select: { id: true, name: true, phone: true } },
-          },
-        },
-      },
-    });
+    const etaSeconds = request.etaSeconds;
 
     if (matchedDriver) {
       const ttlSec = Math.max(1, Math.ceil(offerTimeoutMs / 1000));
@@ -590,9 +679,23 @@ export class AmbulanceService implements OnModuleDestroy {
     }
     await this.redis.getClient().del(`ambulance:offer:${requestId}`);
 
-    const updated = await this.prisma.ambulanceRequest.update({
-      where: { id: requestId },
+    const cancelRes = await this.prisma.ambulanceRequest.updateMany({
+      where: {
+        id: requestId,
+        status: {
+          in: ['REQUESTED', 'OFFERED', 'ACCEPTED', 'EN_ROUTE', 'ARRIVED'],
+        },
+      },
       data: { status: 'CANCELLED' },
+    });
+    if (cancelRes.count === 0) {
+      throw new ConflictException(
+        'Request can no longer be cancelled because it is already terminal',
+      );
+    }
+
+    const updated = await this.prisma.ambulanceRequest.findUnique({
+      where: { id: requestId },
     });
 
     const payload = { requestId, status: 'CANCELLED' };
@@ -730,9 +833,21 @@ export class AmbulanceService implements OnModuleDestroy {
     let nextDriverId: string | null = null;
     let nextEta: number | null = null;
 
+    const busyDrivers = new Set(
+      (
+        await this.prisma.ambulanceRequest.findMany({
+          where: {
+            status: { in: [...ACTIVE_TRIP_STATUSES] },
+            driverId: { not: null },
+          },
+          select: { driverId: true },
+        })
+      ).map((r) => r.driverId!),
+    );
+
     if (results) {
       for (const [id, distStr] of results) {
-        if (!triedDrivers.has(id)) {
+        if (!triedDrivers.has(id) && !busyDrivers.has(id)) {
           const hasHeartbeat = await client.exists(
             `ambulance:driver:heartbeat:${id}`,
           );
@@ -878,9 +993,23 @@ export class AmbulanceService implements OnModuleDestroy {
       );
     }
 
-    const updated = await this.prisma.ambulanceRequest.update({
-      where: { id: requestId },
+    const updatedCount = await this.prisma.ambulanceRequest.updateMany({
+      where: {
+        id: requestId,
+        driverId: driver.id,
+        status: request.status,
+      },
       data: { status: newStatus },
+    });
+
+    if (updatedCount.count === 0) {
+      throw new ConflictException(
+        'Trip status changed concurrently; refresh and retry',
+      );
+    }
+
+    const updated = await this.prisma.ambulanceRequest.findUniqueOrThrow({
+      where: { id: requestId },
       include: {
         driver: {
           include: {
@@ -933,7 +1062,14 @@ export class AmbulanceService implements OnModuleDestroy {
     let activeDriver = request.driver;
     if (!activeDriver) {
       const seededDrivers = await this.prisma.ambulanceDriverProfile.findMany({
-        where: { isOnline: true },
+        where: {
+          isOnline: true,
+          requests: {
+            none: {
+              status: { in: [...ACTIVE_TRIP_STATUSES] },
+            },
+          },
+        },
         include: { user: { select: { id: true, name: true } } },
         orderBy: { id: 'asc' },
       });
