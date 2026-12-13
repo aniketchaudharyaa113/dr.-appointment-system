@@ -1,4 +1,9 @@
 import { Injectable } from '@nestjs/common';
+import {
+  CLINIC_TIMEZONE,
+  getIstDateString,
+  getIstDayOfWeek,
+} from '@medibook/shared';
 
 /**
  * ViewModel Presenter (MVC Presentation Layer) for Scheduling Doctors.
@@ -80,24 +85,24 @@ export class DoctorPresenter {
 
     const totalEarningsPaise = doctorLedgers.reduce((sum, e) => sum + e.amountPaise, 0);
     const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    const dailyEarningsMap = new Map<string, number>();
+    const dailyEarningsByDate = new Map<string, { day: string; earnings: number }>();
     for (let i = 6; i >= 0; i--) {
       const d = new Date(now.getTime() - i * 24 * 60 * 60 * 1000);
-      dailyEarningsMap.set(dayNames[d.getDay()], 0);
+      const istDate = getIstDateString(d, CLINIC_TIMEZONE);
+      dailyEarningsByDate.set(istDate, {
+        day: dayNames[getIstDayOfWeek(istDate)],
+        earnings: 0,
+      });
     }
     for (const entry of doctorLedgers) {
-      const diffDays = Math.floor((now.getTime() - entry.createdAt.getTime()) / (24 * 60 * 60 * 1000));
-      if (diffDays >= 0 && diffDays < 7) {
-        const dayStr = dayNames[entry.createdAt.getDay()];
-        const current = dailyEarningsMap.get(dayStr) || 0;
-        dailyEarningsMap.set(dayStr, current + Math.round(entry.amountPaise / 100));
+      const entryIstDate = getIstDateString(entry.createdAt, CLINIC_TIMEZONE);
+      const bucket = dailyEarningsByDate.get(entryIstDate);
+      if (bucket) {
+        bucket.earnings += Math.round(entry.amountPaise / 100);
       }
     }
 
-    const earningsChart = Array.from(dailyEarningsMap.entries()).map(([day, earnings]) => ({
-      day,
-      earnings,
-    }));
+    const earningsChart = Array.from(dailyEarningsByDate.values());
 
     return {
       doctorId: doctor.id,
