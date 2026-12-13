@@ -27,9 +27,18 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = locale;
+    }
+  }, [locale]);
+
   const setLocale = (newLocale: Locale) => {
     setLocaleState(newLocale);
     localStorage.setItem('medibook_locale', newLocale);
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = newLocale;
+    }
   };
 
   return (

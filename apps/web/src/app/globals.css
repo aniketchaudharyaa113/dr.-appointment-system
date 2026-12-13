@@ -122,8 +122,12 @@ html.dark .cb-card {
   outline-offset: 3px;
 }
 
+:where(button, [role='button'], input:not([type='checkbox']):not([type='radio']), select):not(.no-touch-target) {
+  min-height: 44px;
+}
+
 @media (pointer: coarse) {
-  :where(button, a, input, select, textarea):not(.no-touch-target) {
+  :where(a, textarea):not(.no-touch-target) {
     min-height: 44px;
   }
 }

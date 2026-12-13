@@ -68,7 +68,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
             )}
             {t.type === 'info' && (
-              <Info className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5" aria-hidden="true" />
+              <Info className="w-5 h-5 text-[#14533C] dark:text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
             )}
             <p className="text-xs sm:text-sm font-medium leading-relaxed flex-1">{t.message}</p>
             <button

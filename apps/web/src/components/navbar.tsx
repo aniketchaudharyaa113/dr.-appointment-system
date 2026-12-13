@@ -125,6 +125,7 @@ export function Navbar() {
     { href: '/appointments', label: t.nav.myAppointments, icon: Calendar, roles: ['PATIENT'] },
     { href: '/passport', label: t.nav.passport, icon: User, roles: ['PATIENT'] },
     { href: '/doctor/dashboard', label: t.nav.doctorPortal, icon: Activity, roles: ['DOCTOR'] },
+    { href: '/driver', label: t.nav.driverPortal, icon: ShieldAlert, roles: ['DRIVER'] },
     { href: '/admin', label: t.nav.adminPortal, icon: User, roles: ['ADMIN'] },
   ].filter((link) => link.roles.includes(user?.role));
 
@@ -252,7 +253,7 @@ export function Navbar() {
                     <div className="flex items-center gap-2">
                       <span className="text-xs font-bold text-slate-900 dark:text-white">Notifications</span>
                       {unreadCount > 0 && (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-100 dark:bg-teal-950 text-teal-700 dark:text-teal-300">
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-[#14533C] dark:text-emerald-300">
                           {unreadCount} new
                         </span>
                       )}
@@ -261,7 +262,7 @@ export function Navbar() {
                       <button
                         type="button"
                         onClick={() => markAllReadMutation.mutate()}
-                        className="text-[11px] font-semibold text-teal-600 dark:text-teal-400 hover:underline flex items-center gap-1"
+                        className="no-touch-target text-[11px] font-semibold text-[#14533C] dark:text-emerald-400 hover:underline flex items-center gap-1"
                       >
                         <CheckCheck className="w-3 h-3" aria-hidden="true" />
                         Mark all read
@@ -279,7 +280,7 @@ export function Navbar() {
                             if (!notif.isRead) markReadMutation.mutate(notif.id);
                           }}
                           className={`w-full p-3.5 text-left transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50 ${
-                            !notif.isRead ? 'bg-teal-50/40 dark:bg-teal-950/20' : ''
+                            !notif.isRead ? 'bg-emerald-50/50 dark:bg-emerald-950/20' : ''
                           }`}
                         >
                           <div className="flex items-start justify-between gap-2">
@@ -287,7 +288,7 @@ export function Navbar() {
                               {notif.title}
                             </p>
                             {!notif.isRead && (
-                              <span className="w-2 h-2 rounded-full bg-teal-500 flex-shrink-0 mt-1" />
+                              <span className="w-2 h-2 rounded-full bg-[#198754] flex-shrink-0 mt-1" />
                             )}
                           </div>
                           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2">
@@ -313,7 +314,7 @@ export function Navbar() {
           {user ? (
             <div className="flex items-center gap-2 pl-2 border-l border-slate-200 dark:border-slate-800">
               <span className="text-xs font-semibold px-2.5 py-1 bg-slate-100 dark:bg-slate-900 rounded-full text-slate-700 dark:text-slate-300 border border-slate-200/70 dark:border-slate-800">
-                {user.name.split(' ')[0]} <span className="text-teal-600 dark:text-teal-400">• {user.role}</span>
+                {user.name.split(' ')[0]} <span className="text-[#14533C] dark:text-emerald-400">• {user.role}</span>
               </span>
               <button
                 type="button"
@@ -364,7 +365,7 @@ export function Navbar() {
                 onClick={() => setIsMobileMenuOpen(false)}
                 className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors ${
                   isActive
-                    ? 'bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 font-semibold'
+                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-[#14533C] dark:text-emerald-300 font-semibold'
                     : link.highlight
                       ? 'text-rose-600 dark:text-rose-400 font-semibold hover:bg-rose-50 dark:hover:bg-rose-950/40'
                       : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900'

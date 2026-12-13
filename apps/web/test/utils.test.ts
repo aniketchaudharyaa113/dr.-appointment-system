@@ -26,12 +26,13 @@ describe('Web Utility Functions & Tokens', () => {
   });
 
   it('should provide translations for all required locales (en, hi, bn)', () => {
-    assert.ok(translations.en.hero.title);
-    assert.ok(translations.hi.hero.title);
-    assert.ok(translations.bn.hero.title);
-    assert.strictEqual(translations.en.nav.brand, 'CuraBridge');
-    assert.strictEqual(translations.hi.nav.brand, 'CuraBridge');
-    assert.strictEqual(translations.bn.nav.brand, 'CuraBridge');
+    for (const locale of ['en', 'hi', 'bn'] as const) {
+      assert.ok(translations[locale].hero.title);
+      assert.ok(translations[locale].nav.driverPortal);
+      assert.strictEqual(translations[locale].nav.brand, 'CuraBridge');
+      assert.ok(!translations[locale].hero.factVerified.includes('1,200'));
+      assert.strictEqual('gst' in translations[locale].checkout, false);
+    }
   });
 
   it('should include 112 and 108 emergency hotlines in translations', () => {
