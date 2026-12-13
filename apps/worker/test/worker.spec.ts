@@ -539,4 +539,100 @@ describe('Slice 2: Real Outbox Relay, BullMQ Workers, Mailpit, Reminders, Crash 
       await engine.close();
     }
   });
+
+  it('P1-14: keeps IN_FLIGHT on timeout and reconciles existing provider refund via lookup before re-POSTing', async () => {
+    const { appt: appointment } = await seedAppointment(48);
+    const payment = await prisma.payment.create({
+      data: {
+        appointmentId: appointment.id,
+        amountPaise: 50000,
+        currency: 'INR',
+        provider: 'RAZORPAY',
+        providerOrderId: 'order_p1_14_test',
+        providerPaymentId: 'pay_p1_14_test',
+        idempotencyKey: `idem-${randomUUID()}`,
+        status: 'CAPTURED',
+      },
+    });
+    const refund = await prisma.refund.create({
+      data: {
+        paymentId: payment.id,
+        amountPaise: 50000,
+        reason: 'Timeout idempotency test',
+        status: 'PENDING',
+      },
+    });
+    await prisma.outboxEvent.create({
+      data: {
+        aggregateType: 'PAYMENT',
+        aggregateId: payment.id,
+        eventType: 'PAYMENT_REFUND_REQUESTED',
+        payload: { refundId: refund.id },
+      },
+    });
+
+    let postCalls = 0;
+    let lookupCalls = 0;
+    let providerAcceptedSilently = false;
+    let sawInFlightAfterTimeout = false;
+
+    const engine = new WorkerEngine({
+      prisma,
+      redisUrl,
+      mailer,
+      logger,
+      maxAttempts: 3,
+      backoffDelayMs: 50,
+      refundLookupExecutor: async () => {
+        lookupCalls++;
+        if (providerAcceptedSilently) {
+          return {
+            providerRefundId: 'rfnd_recovered_after_timeout',
+            status: 'PROCESSED',
+          };
+        }
+        return null;
+      },
+      refundExecutor: async () => {
+        postCalls++;
+        // Provider actually created the refund before the response timed out
+        providerAcceptedSilently = true;
+        throw Object.assign(new Error('Request timeout after 10s'), { name: 'TimeoutError' });
+      },
+    });
+
+    try {
+      await engine.pollOutboxOnce();
+
+      await waitUntil(async () => {
+        const r = await prisma.refund.findUnique({ where: { id: refund.id } });
+        if (r?.status === 'IN_FLIGHT') sawInFlightAfterTimeout = true;
+        return r?.status === 'PROCESSED';
+      }, 15000, 50);
+
+      expect(postCalls).toBe(1);
+      expect(lookupCalls).toBe(1);
+      expect(sawInFlightAfterTimeout).toBe(true);
+
+      const finalRefund = await prisma.refund.findUnique({ where: { id: refund.id } });
+      expect(finalRefund?.providerRefundId).toBe('rfnd_recovered_after_timeout');
+
+      // FAILED refunds are not auto-claimed & re-POSTed without existing provider match
+      providerAcceptedSilently = false;
+      const failedRefund = await prisma.refund.create({
+        data: {
+          paymentId: payment.id,
+          amountPaise: 50000,
+          reason: 'Previously failed refund',
+          status: 'FAILED',
+        },
+      });
+      await expect(
+        (engine as any).handleRefundDispatch(failedRefund.id),
+      ).rejects.toThrow(/FAILED/);
+      expect(postCalls).toBe(1);
+    } finally {
+      await engine.close();
+    }
+  });
 });

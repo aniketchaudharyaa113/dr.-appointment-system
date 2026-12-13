@@ -11,7 +11,13 @@ import {
 } from '@medibook/shared';
 import type { Mailer } from './mailer.js';
 import { pollAndPublishOutbox } from './outbox-relay.js';
-import { executeProviderRefund, type RefundExecutor } from './refund-provider.js';
+import {
+  executeProviderRefund,
+  isUncertainRefundError,
+  lookupExistingProviderRefund,
+  type RefundExecutor,
+  type RefundLookupExecutor,
+} from './refund-provider.js';
 
 export interface WorkerEngineOptions {
   prisma: PrismaClient;
@@ -25,6 +31,7 @@ export interface WorkerEngineOptions {
   concurrency?: number;
   onJobStart?: (job: Job) => Promise<void> | void;
   refundExecutor?: RefundExecutor;
+  refundLookupExecutor?: RefundLookupExecutor;
 }
 
 export function escapeHtml(str?: string | null): string {
@@ -54,6 +61,7 @@ export class WorkerEngine {
   private readonly maxAttempts: number;
   private readonly backoffDelayMs: number;
   private readonly refundExecutor: RefundExecutor;
+  private readonly refundLookupExecutor: RefundLookupExecutor;
 
   constructor(private readonly opts: WorkerEngineOptions) {
     this.prisma = opts.prisma;
@@ -62,6 +70,8 @@ export class WorkerEngine {
     this.maxAttempts = opts.maxAttempts ?? 3;
     this.backoffDelayMs = opts.backoffDelayMs ?? 500;
     this.refundExecutor = opts.refundExecutor ?? executeProviderRefund;
+    this.refundLookupExecutor =
+      opts.refundLookupExecutor ?? lookupExistingProviderRefund;
 
     this.queueConnection = new Redis(opts.redisUrl, {
       maxRetriesPerRequest: null,
@@ -160,16 +170,73 @@ export class WorkerEngine {
         }
 
         if (job.name === 'PAYMENT_REFUND_REQUESTED' && (job.data as any)?.payload?.refundId) {
-          await this.prisma.refund.updateMany({
-            where: {
-              id: (job.data as any).payload.refundId,
-              status: { in: ['PENDING', 'IN_FLIGHT'] },
-            },
-            data: {
-              status: 'FAILED',
-              lastError: err.message ? String(err.message).slice(0, 1000) : 'Refund exhausted retries',
-            },
+          const exhaustedRefundId = String((job.data as any).payload.refundId);
+          const refund = await this.prisma.refund.findUnique({
+            where: { id: exhaustedRefundId },
+            include: { payment: true },
           });
+
+          if (refund && refund.status === 'IN_FLIGHT') {
+            // Do not force IN_FLIGHT -> FAILED until provider lookup confirms no refund exists
+            try {
+              const existing = await this.refundLookupExecutor({
+                refundId: refund.id,
+                paymentId: refund.paymentId,
+                providerPaymentId: refund.payment.providerPaymentId,
+              });
+              if (existing) {
+                await this.prisma.refund.update({
+                  where: { id: refund.id },
+                  data: {
+                    providerRefundId: existing.providerRefundId,
+                    status: existing.status === 'PROCESSED' ? 'PROCESSED' : 'IN_FLIGHT',
+                    lastError: null,
+                  },
+                });
+                if (existing.status === 'PROCESSED') {
+                  await this.handlePaymentRefundedNotification({
+                    appointmentId: refund.payment.appointmentId,
+                    paymentId: refund.paymentId,
+                    refundId: refund.id,
+                    amountPaise: refund.amountPaise,
+                    reason: refund.reason,
+                  });
+                }
+              } else {
+                await this.prisma.refund.updateMany({
+                  where: { id: refund.id, status: 'IN_FLIGHT' },
+                  data: {
+                    status: 'FAILED',
+                    lastError: err.message
+                      ? String(err.message).slice(0, 1000)
+                      : 'Refund exhausted retries',
+                  },
+                });
+              }
+            } catch (lookupErr: any) {
+              // Lookup failed/timed out: keep IN_FLIGHT so reconciliation can verify later
+              await this.prisma.refund.updateMany({
+                where: { id: refund.id, status: 'IN_FLIGHT' },
+                data: {
+                  lastError: (lookupErr?.message || err.message || 'Refund lookup uncertain').slice(
+                    0,
+                    1000,
+                  ),
+                },
+              });
+            }
+          } else {
+            await this.prisma.refund.updateMany({
+              where: {
+                id: exhaustedRefundId,
+                status: 'PENDING',
+              },
+              data: {
+                status: 'FAILED',
+                lastError: err.message ? String(err.message).slice(0, 1000) : 'Refund exhausted retries',
+              },
+            });
+          }
         }
 
         this.logger.error(
@@ -499,67 +566,166 @@ export class WorkerEngine {
   private async handleRefundDispatch(refundId?: string) {
     if (!refundId) return;
 
-    // Atomically claim refund execution so concurrent/retried workers cannot double-refund
-    const claim = await this.prisma.refund.updateMany({
-      where: {
-        id: refundId,
-        status: { in: ['PENDING', 'FAILED'] },
-      },
-      data: {
-        status: 'IN_FLIGHT',
-        lastError: null,
-      },
-    });
-
-    const refund = await this.prisma.refund.findUnique({
+    const existingRow = await this.prisma.refund.findUnique({
       where: { id: refundId },
       include: { payment: { include: { appointment: true } } },
     });
-    if (!refund) return;
+    if (!existingRow) return;
 
-    if (claim.count === 0) {
-      if (refund.status === 'PROCESSED' && refund.providerRefundId) {
+    if (existingRow.status === 'PROCESSED' && existingRow.providerRefundId) {
+      return;
+    }
+
+    // Do not auto-claim FAILED without first reconciling against the provider
+    if (existingRow.status === 'FAILED') {
+      const existingOnProvider = await this.refundLookupExecutor({
+        refundId: existingRow.id,
+        paymentId: existingRow.paymentId,
+        providerPaymentId: existingRow.payment.providerPaymentId,
+      });
+      if (existingOnProvider) {
+        await this.prisma.refund.update({
+          where: { id: existingRow.id },
+          data: {
+            providerRefundId: existingOnProvider.providerRefundId,
+            status: existingOnProvider.status === 'PROCESSED' ? 'PROCESSED' : 'IN_FLIGHT',
+            lastError: null,
+          },
+        });
+        if (existingOnProvider.status === 'PROCESSED') {
+          await this.handlePaymentRefundedNotification({
+            appointmentId: existingRow.payment.appointmentId,
+            paymentId: existingRow.paymentId,
+            refundId: existingRow.id,
+            amountPaise: existingRow.amountPaise,
+            reason: existingRow.reason,
+          });
+        }
         return;
       }
-      throw new Error(`Refund ${refundId} is currently ${refund.status}`);
+      throw new Error(
+        `Refund ${refundId} is FAILED and no existing provider refund was found`,
+      );
+    }
+
+    let claimedAsInFlight = existingRow.status === 'IN_FLIGHT';
+    if (existingRow.status === 'PENDING') {
+      // Atomically claim PENDING -> IN_FLIGHT so concurrent workers cannot double-refund
+      const claim = await this.prisma.refund.updateMany({
+        where: {
+          id: refundId,
+          status: 'PENDING',
+        },
+        data: {
+          status: 'IN_FLIGHT',
+          lastError: null,
+        },
+      });
+      if (claim.count > 0) {
+        claimedAsInFlight = false;
+      } else {
+        const refreshed = await this.prisma.refund.findUnique({ where: { id: refundId } });
+        if (!refreshed || (refreshed.status === 'PROCESSED' && refreshed.providerRefundId)) {
+          return;
+        }
+        throw new Error(`Refund ${refundId} is currently ${refreshed.status}`);
+      }
+    }
+
+    // Reconcile IN_FLIGHT refunds via GET /payments/{id}/refunds before ever issuing another POST
+    if (claimedAsInFlight) {
+      let existingOnProvider: Awaited<ReturnType<RefundLookupExecutor>>;
+      try {
+        existingOnProvider = await this.refundLookupExecutor({
+          refundId: existingRow.id,
+          paymentId: existingRow.paymentId,
+          providerPaymentId: existingRow.payment.providerPaymentId,
+        });
+      } catch (lookupErr: any) {
+        await this.prisma.refund.update({
+          where: { id: existingRow.id },
+          data: {
+            lastError: lookupErr?.message
+              ? String(lookupErr.message).slice(0, 1000)
+              : 'Provider refund reconciliation error',
+          },
+        });
+        throw lookupErr;
+      }
+
+      if (existingOnProvider) {
+        await this.prisma.refund.update({
+          where: { id: existingRow.id },
+          data: {
+            providerRefundId: existingOnProvider.providerRefundId,
+            status: existingOnProvider.status === 'PROCESSED' ? 'PROCESSED' : 'IN_FLIGHT',
+            lastError: null,
+          },
+        });
+        if (existingOnProvider.status === 'PROCESSED') {
+          await this.handlePaymentRefundedNotification({
+            appointmentId: existingRow.payment.appointmentId,
+            paymentId: existingRow.paymentId,
+            refundId: existingRow.id,
+            amountPaise: existingRow.amountPaise,
+            reason: existingRow.reason,
+          });
+        }
+        return;
+      }
     }
 
     let providerRes;
     try {
       providerRes = await this.refundExecutor({
-        refundId: refund.id,
-        paymentId: refund.paymentId,
-        providerPaymentId: refund.payment.providerPaymentId,
-        amountPaise: refund.amountPaise,
-        reason: refund.reason,
+        refundId: existingRow.id,
+        paymentId: existingRow.paymentId,
+        providerPaymentId: existingRow.payment.providerPaymentId,
+        amountPaise: existingRow.amountPaise,
+        reason: existingRow.reason,
       });
     } catch (err: any) {
-      await this.prisma.refund.update({
-        where: { id: refund.id },
-        data: {
-          status: 'PENDING',
-          lastError: err?.message ? String(err.message).slice(0, 1000) : 'Provider refund error',
-        },
-      });
+      const errorMessage = err?.message
+        ? String(err.message).slice(0, 1000)
+        : 'Provider refund error';
+      if (isUncertainRefundError(err)) {
+        // Timeout / 5xx / network failures stay IN_FLIGHT so retries lookup before re-POSTing
+        await this.prisma.refund.update({
+          where: { id: existingRow.id },
+          data: {
+            status: 'IN_FLIGHT',
+            lastError: errorMessage,
+          },
+        });
+      } else {
+        // Definite provider rejection (e.g. 4xx): transition to FAILED rather than blind PENDING loop
+        await this.prisma.refund.update({
+          where: { id: existingRow.id },
+          data: {
+            status: 'FAILED',
+            lastError: errorMessage,
+          },
+        });
+      }
       throw err;
     }
 
     await this.prisma.refund.update({
-      where: { id: refund.id },
+      where: { id: existingRow.id },
       data: {
         providerRefundId: providerRes.providerRefundId,
-        status: providerRes.status === 'PROCESSED' ? 'PROCESSED' : 'PENDING',
+        status: providerRes.status === 'PROCESSED' ? 'PROCESSED' : 'IN_FLIGHT',
         lastError: null,
       },
     });
 
     if (providerRes.status === 'PROCESSED') {
       await this.handlePaymentRefundedNotification({
-        appointmentId: refund.payment.appointmentId,
-        paymentId: refund.paymentId,
-        refundId: refund.id,
-        amountPaise: refund.amountPaise,
-        reason: refund.reason,
+        appointmentId: existingRow.payment.appointmentId,
+        paymentId: existingRow.paymentId,
+        refundId: existingRow.id,
+        amountPaise: existingRow.amountPaise,
+        reason: existingRow.reason,
       });
     }
   }
