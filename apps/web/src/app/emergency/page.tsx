@@ -20,6 +20,12 @@ import { useAuth } from '@/lib/auth-context';
 import { resolveAuthViewState } from '@/lib/auth-gate';
 import { registerSocket } from '@/lib/socket-registry';
 import { EmergencyMap } from '@/components/emergency-map';
+import {
+  DEFAULT_KOLKATA_PRESET,
+  KOLKATA_MAX_SERVICE_RADIUS_KM,
+  KOLKATA_PRESETS,
+  checkKolkataServiceArea,
+} from '@/lib/emergency-location';
 
 interface EmergencyInfo {
   emergencyHotlines: { name: string; number: string; description: string }[];
@@ -68,11 +74,17 @@ export default function EmergencyPage() {
     isAuthLoading,
     isAuthenticated: Boolean(user),
   });
-  const [pickupLat, setPickupLat] = useState(22.5512);
-  const [pickupLng, setPickupLng] = useState(88.3524);
+  const [pickupLat, setPickupLat] = useState(DEFAULT_KOLKATA_PRESET.lat);
+  const [pickupLng, setPickupLng] = useState(DEFAULT_KOLKATA_PRESET.lng);
   const [pickupAddress, setPickupAddress] = useState(
-    'Park Street Crossing, Kolkata',
+    DEFAULT_KOLKATA_PRESET.address,
   );
+  const [detectedGps, setDetectedGps] = useState<{
+    lat: number;
+    lng: number;
+    withinServiceArea: boolean;
+    distanceKm: number;
+  } | null>(null);
   const [activeTrip, setActiveTrip] = useState<AmbulanceTrip | null>(null);
   const [liveCoords, setLiveCoords] = useState<{
     lat: number;
@@ -83,6 +95,14 @@ export default function EmergencyPage() {
   const [gpsStatus, setGpsStatus] = useState<'locating' | 'ready' | 'denied' | 'timeout'>('locating');
 
   const hasSession = authViewState === 'authenticated';
+  const currentServiceAreaCheck = checkKolkataServiceArea(pickupLat, pickupLng);
+
+  const restoreDefaultPreset = () => {
+    setPickupAddress(DEFAULT_KOLKATA_PRESET.address);
+    setPickupLat(DEFAULT_KOLKATA_PRESET.lat);
+    setPickupLng(DEFAULT_KOLKATA_PRESET.lng);
+    setActionError(null);
+  };
 
   useEffect(() => {
     if (typeof window !== 'undefined' && navigator.geolocation) {
@@ -93,9 +113,17 @@ export default function EmergencyPage() {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
           clearTimeout(timer);
-          if (pos.coords.latitude && pos.coords.longitude) {
-            setPickupLat(Number(pos.coords.latitude.toFixed(5)));
-            setPickupLng(Number(pos.coords.longitude.toFixed(5)));
+          if (Number.isFinite(pos.coords.latitude) && Number.isFinite(pos.coords.longitude)) {
+            const lat = Number(pos.coords.latitude.toFixed(5));
+            const lng = Number(pos.coords.longitude.toFixed(5));
+            const serviceCheck = checkKolkataServiceArea(lat, lng);
+            // Keep the working Kolkata preset until the user explicitly confirms GPS
+            setDetectedGps({
+              lat,
+              lng,
+              withinServiceArea: serviceCheck.withinServiceArea,
+              distanceKm: serviceCheck.distanceKm,
+            });
             setGpsStatus('ready');
           }
         },
@@ -389,6 +417,69 @@ export default function EmergencyPage() {
                   </div>
                 )}
 
+                {detectedGps && (
+                  <div
+                    className={`p-3 rounded-xl border text-xs space-y-2 ${
+                      detectedGps.withinServiceArea
+                        ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
+                        : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+                    }`}
+                  >
+                    <div className="font-semibold flex items-center gap-1.5">
+                      <MapPin className="w-3.5 h-3.5 shrink-0" />
+                      {detectedGps.withinServiceArea ? (
+                        <span>
+                          GPS location detected ({detectedGps.lat.toFixed(4)}, {detectedGps.lng.toFixed(4)}) within Kolkata service area.
+                        </span>
+                      ) : (
+                        <span>
+                          Detected GPS ({detectedGps.lat.toFixed(4)}, {detectedGps.lng.toFixed(4)}) is ~{Math.round(detectedGps.distanceKm)} km away — outside the {KOLKATA_MAX_SERVICE_RADIUS_KM} km Kolkata dispatch zone. Keeping your working preset.
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {detectedGps.withinServiceArea && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPickupLat(detectedGps.lat);
+                            setPickupLng(detectedGps.lng);
+                            setPickupAddress(`GPS (${detectedGps.lat.toFixed(4)}, ${detectedGps.lng.toFixed(4)})`);
+                            setActionError(null);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold"
+                        >
+                          Use My Current GPS
+                        </button>
+                      )}
+                      {!detectedGps.withinServiceArea && !currentServiceAreaCheck.withinServiceArea && (
+                        <button
+                          type="button"
+                          onClick={restoreDefaultPreset}
+                          className="px-2.5 py-1 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-[11px] font-bold"
+                        >
+                          Restore Kolkata Preset
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {!currentServiceAreaCheck.withinServiceArea && (
+                  <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-800 dark:text-rose-200 space-y-2">
+                    <p className="font-semibold">
+                      Selected coordinates ({pickupLat.toFixed(4)}, {pickupLng.toFixed(4)}) are ~{Math.round(currentServiceAreaCheck.distanceKm)} km from Kolkata and outside the {KOLKATA_MAX_SERVICE_RADIUS_KM} km ambulance dispatch zone.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={restoreDefaultPreset}
+                      className="px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-bold"
+                    >
+                      Use Kolkata Preset (Park Street)
+                    </button>
+                  </div>
+                )}
+
                 <div className="space-y-2">
                   <label htmlFor="pickup-address" className="block text-xs font-medium text-slate-600 dark:text-slate-400">
                     Pickup Address
@@ -402,19 +493,15 @@ export default function EmergencyPage() {
                   />
                   <div className="flex flex-wrap items-center gap-1.5 pt-1">
                     <span className="text-[10px] text-slate-400">Presets:</span>
-                    {[
-                      { label: 'Park Street', lat: 22.5512, lng: 88.3524 },
-                      { label: 'Howrah Station', lat: 22.5857, lng: 88.3426 },
-                      { label: 'Salt Lake Sec V', lat: 22.5735, lng: 88.4331 },
-                      { label: 'SSKM Hospital', lat: 22.5398, lng: 88.3442 },
-                    ].map((preset) => (
+                    {KOLKATA_PRESETS.map((preset) => (
                       <button
                         key={preset.label}
                         type="button"
                         onClick={() => {
-                          setPickupAddress(preset.label + ', Kolkata');
+                          setPickupAddress(preset.address);
                           setPickupLat(preset.lat);
                           setPickupLng(preset.lng);
+                          setActionError(null);
                         }}
                         className="text-[10px] px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-teal-50 dark:hover:bg-teal-950/40 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition"
                       >
@@ -450,9 +537,18 @@ export default function EmergencyPage() {
                 </div>
 
                 {actionError && (
-                  <p className="text-xs text-red-600 bg-red-50 dark:bg-red-900/20 p-2.5 rounded-lg">
-                    {actionError}
-                  </p>
+                  <div className="text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800/60 p-2.5 rounded-lg space-y-2">
+                    <p>{actionError}</p>
+                    {!currentServiceAreaCheck.withinServiceArea && (
+                      <button
+                        type="button"
+                        onClick={restoreDefaultPreset}
+                        className="px-2.5 py-1 rounded-lg bg-red-700 hover:bg-red-800 text-white text-[11px] font-bold"
+                      >
+                        Switch to Kolkata Preset (Park Street)
+                      </button>
+                    )}
+                  </div>
                 )}
 
                 {authViewState === 'loading' ? (
@@ -532,9 +628,18 @@ export default function EmergencyPage() {
                 </div>
 
                 {actionError && (
-                  <p className="text-xs text-red-600 bg-red-50 dark:bg-red-900/20 p-2.5 rounded-lg">
-                    {actionError}
-                  </p>
+                  <div className="text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800/60 p-2.5 rounded-lg space-y-2">
+                    <p>{actionError}</p>
+                    {!currentServiceAreaCheck.withinServiceArea && (
+                      <button
+                        type="button"
+                        onClick={restoreDefaultPreset}
+                        className="px-2.5 py-1 rounded-lg bg-red-700 hover:bg-red-800 text-white text-[11px] font-bold"
+                      >
+                        Switch to Kolkata Preset (Park Street)
+                      </button>
+                    )}
+                  </div>
                 )}
 
                 <div className="flex flex-col gap-2">
