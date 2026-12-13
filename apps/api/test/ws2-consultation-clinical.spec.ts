@@ -336,4 +336,98 @@ describe('WS2: Consultation, No-Show, Chat & Clinical Integrity (B2, B3, B9, B19
     });
     expect(orphanAudit).toBeNull();
   });
+
+  it('P1-1: allows doctor to end CONFIRMED (SCHEDULED/WAITING) CHAT visits directly to COMPLETED and issue Rx, and VIDEO LIVE->ENDED->Rx', async () => {
+    const { doctor, user: doctorUser } = await seedVerifiedDoctor(ctx.prisma);
+    const patient = await seedPatient(ctx.prisma, 'patient-p11');
+    const doctorToken = signJwtForUser(doctorUser);
+    const patientToken = signJwtForUser(patient);
+
+    // 1. CHAT appointment staying CONFIRMED (never transitions to LIVE)
+    const chatAppt = await ctx.prisma.appointment.create({
+      data: {
+        bookingRef: `MB-P11-CHAT-${Date.now().toString(36)}`,
+        doctorId: doctor.id,
+        patientId: patient.id,
+        slotTime: new Date(),
+        status: 'CONFIRMED',
+        consultationMode: 'CHAT',
+      },
+    });
+
+    // Patient cannot call ENDED
+    const patientEndRes = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/consultations/${chatAppt.id}/session-status`,
+      headers: { authorization: `Bearer ${patientToken}` },
+      payload: { status: 'ENDED' },
+    });
+    expect(patientEndRes.statusCode).toBe(403);
+
+    // Doctor ends CHAT visit directly from CONFIRMED / no ConsultationSession (SCHEDULED -> ENDED)
+    const doctorEndChatRes = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/consultations/${chatAppt.id}/session-status`,
+      headers: { authorization: `Bearer ${doctorToken}` },
+      payload: { status: 'ENDED' },
+    });
+    expect(doctorEndChatRes.statusCode).toBe(201);
+    expect(doctorEndChatRes.json().status).toBe('ENDED');
+
+    const chatAfter = await ctx.prisma.appointment.findUnique({ where: { id: chatAppt.id } });
+    expect(chatAfter?.status).toBe('COMPLETED');
+
+    const chatRxRes = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/consultations/${chatAppt.id}/prescriptions`,
+      headers: { authorization: `Bearer ${doctorToken}` },
+      payload: {
+        diagnosis: 'Acute Rhinitis',
+        medicines: [{ name: 'Cetirizine', dosage: '10mg', frequency: '0-0-1', durationDays: 5 }],
+      },
+    });
+    expect(chatRxRes.statusCode).toBe(201);
+
+    // 2. VIDEO appointment path: CONFIRMED -> LIVE -> ENDED -> COMPLETED -> Prescription
+    const videoAppt = await ctx.prisma.appointment.create({
+      data: {
+        bookingRef: `MB-P11-VID-${Date.now().toString(36)}`,
+        doctorId: doctor.id,
+        patientId: patient.id,
+        slotTime: new Date(),
+        status: 'CONFIRMED',
+        consultationMode: 'VIDEO',
+      },
+    });
+
+    const liveRes = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/consultations/${videoAppt.id}/session-status`,
+      headers: { authorization: `Bearer ${doctorToken}` },
+      payload: { status: 'LIVE' },
+    });
+    expect(liveRes.statusCode).toBe(201);
+
+    const endVidRes = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/consultations/${videoAppt.id}/session-status`,
+      headers: { authorization: `Bearer ${doctorToken}` },
+      payload: { status: 'ENDED' },
+    });
+    expect(endVidRes.statusCode).toBe(201);
+
+    const vidAfter = await ctx.prisma.appointment.findUnique({ where: { id: videoAppt.id } });
+    expect(vidAfter?.status).toBe('COMPLETED');
+
+    const vidRxRes = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/consultations/${videoAppt.id}/prescriptions`,
+      headers: { authorization: `Bearer ${doctorToken}` },
+      payload: {
+        diagnosis: 'Seasonal Fever',
+        medicines: [{ name: 'Paracetamol', dosage: '500mg', frequency: '1-0-1', durationDays: 3 }],
+      },
+    });
+    expect(vidRxRes.statusCode).toBe(201);
+  });
 });

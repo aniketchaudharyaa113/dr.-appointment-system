@@ -420,6 +420,7 @@ export default function ConsultationRoomPage() {
       queryClient.invalidateQueries({ queryKey: ['appointment', appointmentId] });
       if (status === 'ENDED') {
         roomRef.current?.disconnect();
+        setShowEndModal(false);
         setActiveTab('prescription');
         toast.success('Consultation concluded. You can now issue a digital prescription.');
       } else if (status === 'LIVE') {
@@ -777,7 +778,10 @@ export default function ConsultationRoomPage() {
                   Start Consultation
                 </button>
               )}
-              {isDoctor && (appt?.status === 'IN_PROGRESS' || appt?.consultation?.status === 'LIVE') && (
+              {isDoctor &&
+                (appt?.status === 'CONFIRMED' ||
+                  appt?.status === 'IN_PROGRESS' ||
+                  appt?.consultation?.status === 'LIVE') && (
                 <button
                   type="button"
                   disabled={updateStatusMutation.isPending}
@@ -969,7 +973,32 @@ export default function ConsultationRoomPage() {
             <p className="text-xs text-slate-500">No prescription issued yet.</p>
           )}
 
-          {isDoctor && (
+          {isDoctor && appt?.status !== 'COMPLETED' && (
+            <div className="pt-6 border-t border-slate-200 dark:border-slate-800 space-y-3 text-xs">
+              <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <p className="font-bold text-amber-900 dark:text-amber-200">
+                    End Consultation Required Before Issuing Rx
+                  </p>
+                  <p className="text-amber-800/80 dark:text-amber-300/80 mt-0.5">
+                    Current appointment status is {appt?.status || 'UNKNOWN'}. Finalize the visit to unlock digital prescriptions.
+                  </p>
+                </div>
+                {(appt?.status === 'CONFIRMED' || appt?.status === 'IN_PROGRESS') && (
+                  <button
+                    type="button"
+                    disabled={updateStatusMutation.isPending}
+                    onClick={() => updateStatusMutation.mutate('ENDED')}
+                    className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold shrink-0 disabled:opacity-50"
+                  >
+                    {updateStatusMutation.isPending ? 'Ending...' : 'End & Complete Consultation'}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {isDoctor && appt?.status === 'COMPLETED' && (
             <div className="pt-6 border-t border-slate-200 dark:border-slate-800 space-y-4 text-xs">
               <div className="flex items-center justify-between">
                 <div>
@@ -1166,7 +1195,7 @@ export default function ConsultationRoomPage() {
             </div>
             <div className="text-center space-y-1">
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                End Consultation Session?
+                {isDoctor ? 'End Consultation Session?' : 'Leave Consultation Room?'}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {isDoctor
@@ -1177,8 +1206,9 @@ export default function ConsultationRoomPage() {
             <div className="grid grid-cols-2 gap-2 pt-2">
               <button
                 type="button"
+                disabled={updateStatusMutation.isPending}
                 onClick={() => setShowEndModal(false)}
-                className="py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                className="py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -1190,13 +1220,17 @@ export default function ConsultationRoomPage() {
                     updateStatusMutation.mutate('ENDED');
                   } else {
                     roomRef.current?.disconnect();
-                    setActiveTab('prescription');
+                    setShowEndModal(false);
+                    toast.info('Left consultation room.');
                   }
-                  setShowEndModal(false);
                 }}
                 className="py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-md disabled:opacity-50"
               >
-                {updateStatusMutation.isPending ? 'Ending...' : 'End Consultation'}
+                {isDoctor
+                  ? updateStatusMutation.isPending
+                    ? 'Ending...'
+                    : 'End Consultation'
+                  : 'Leave Room'}
               </button>
             </div>
           </div>

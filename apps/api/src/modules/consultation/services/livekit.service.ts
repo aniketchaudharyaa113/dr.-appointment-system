@@ -315,19 +315,22 @@ export class LiveKitService {
           appointmentId,
           roomName,
           status: newStatus,
-          startedAt: newStatus === 'LIVE' ? now : undefined,
+          startedAt: newStatus === 'LIVE' || newStatus === 'ENDED' ? now : undefined,
           endedAt: newStatus === 'ENDED' ? now : undefined,
-          doctorJoinedAt: isDoctor && newStatus === 'LIVE' ? now : undefined,
+          doctorJoinedAt:
+            isDoctor && (newStatus === 'LIVE' || newStatus === 'ENDED') ? now : undefined,
           patientJoinedAt: isPatient && newStatus === 'WAITING' ? now : undefined,
         },
         update: {
           status: newStatus,
           startedAt:
-            newStatus === 'LIVE'
+            newStatus === 'LIVE' || newStatus === 'ENDED'
               ? appointment.consultation?.startedAt || now
               : undefined,
           endedAt: newStatus === 'ENDED' ? now : undefined,
-          ...(isDoctor && newStatus === 'LIVE' && !appointment.consultation?.doctorJoinedAt
+          ...(isDoctor &&
+          (newStatus === 'LIVE' || newStatus === 'ENDED') &&
+          !appointment.consultation?.doctorJoinedAt
             ? { doctorJoinedAt: now }
             : {}),
         },
