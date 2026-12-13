@@ -10,6 +10,8 @@ import { useAuth } from '@/lib/auth-context';
 import { resolveAuthViewState } from '@/lib/auth-gate';
 import { ClientTime } from '@/components/client-time';
 import { formatPaise } from '@/lib/utils';
+import { Button, buttonClasses } from '@/components/ui/button';
+import { PageSkeleton, ErrorRetryCard } from '@/components/ui/state-panels';
 import {
   CreditCard,
   ShieldCheck,
@@ -305,8 +307,8 @@ export default function CheckoutPage() {
 
   if (authViewState === 'loading') {
     return (
-      <div className="max-w-4xl mx-auto px-4 py-12 text-center text-sm text-slate-500">
-        Restoring your checkout session...
+      <div className="max-w-4xl mx-auto px-4 py-12">
+        <PageSkeleton rows={2} label="Restoring your checkout session..." />
       </div>
     );
   }
@@ -314,8 +316,8 @@ export default function CheckoutPage() {
   if (authViewState === 'unauthenticated') {
     return (
       <div className="max-w-2xl mx-auto px-4 py-16 text-center space-y-4">
-        <Lock className="w-10 h-10 text-teal-600 mx-auto" />
-        <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+        <Lock className="w-10 h-10 text-[#14533C] dark:text-emerald-400 mx-auto" />
+        <h1 className="text-xl font-bold text-[#132238] dark:text-white">
           Sign In Required for Checkout
         </h1>
         <p className="text-xs sm:text-sm text-slate-500">
@@ -323,7 +325,7 @@ export default function CheckoutPage() {
         </p>
         <Link
           href={`/auth/login?redirect=${encodeURIComponent(`/checkout/${appointmentId}`)}`}
-          className="inline-block px-5 py-2.5 rounded-xl bg-teal-600 text-white text-xs font-bold"
+          className={buttonClasses({ variant: 'primary' })}
         >
           Sign In
         </Link>
@@ -333,22 +335,24 @@ export default function CheckoutPage() {
 
   if (apptQuery.isLoading) {
     return (
-      <div className="max-w-4xl mx-auto px-4 py-12 text-center text-sm text-slate-500">
-        Loading checkout details...
+      <div className="max-w-4xl mx-auto px-4 py-12">
+        <PageSkeleton rows={3} label="Loading checkout details..." />
       </div>
     );
   }
 
   if (apptQuery.isError || !apptQuery.data) {
     return (
-      <div className="max-w-3xl mx-auto px-4 py-12 text-center space-y-4">
-        <AlertCircle className="w-10 h-10 text-rose-500 mx-auto" />
-        <p className="text-sm font-bold text-rose-600">
-          {(apptQuery.error as Error)?.message || 'Unable to load appointment for checkout'}
-        </p>
-        <Link href="/doctors" className="text-xs font-semibold text-teal-600 underline">
-          Return to Doctors
-        </Link>
+      <div className="max-w-3xl mx-auto px-4 py-12 space-y-4">
+        <ErrorRetryCard
+          message={(apptQuery.error as Error)?.message || 'Unable to load appointment for checkout'}
+          onRetry={() => apptQuery.refetch()}
+        />
+        <div className="text-center">
+          <Link href="/doctors" className="no-touch-target text-xs font-semibold text-[#14533C] dark:text-emerald-400 underline">
+            Return to Doctors
+          </Link>
+        </div>
       </div>
     );
   }
@@ -360,14 +364,14 @@ export default function CheckoutPage() {
     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 pb-24 md:pb-8 space-y-8">
       <Link
         href="/doctors"
-        className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-teal-600 transition-colors"
+        className="no-touch-target inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-[#14533C] dark:hover:text-emerald-400 transition-colors"
       >
-        <ArrowLeft className="w-4 h-4" /> Cancel & Return to Doctors
+        <ArrowLeft className="w-4 h-4" /> Back to Doctors
       </Link>
 
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-[#132238] dark:text-white">
             {t.checkout.title}
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
@@ -378,7 +382,10 @@ export default function CheckoutPage() {
         <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-bold">
           <Clock className="w-4 h-4 text-amber-600" />
           <span>Payment Window Remaining:</span>
-          <span className="font-mono text-sm font-extrabold text-amber-700 dark:text-amber-300">
+          <span
+            aria-live="polite"
+            className="font-mono text-sm font-extrabold text-amber-700 dark:text-amber-300 tabular-nums"
+          >
             {formatTimer(secondsLeft)}
           </span>
         </div>
@@ -396,18 +403,18 @@ export default function CheckoutPage() {
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
         <div className="md:col-span-2 space-y-6">
-          <div className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-6">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <CreditCard className="w-4 h-4 text-teal-600" /> Payment Order Details
+          <div className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-[#e3ece7] dark:border-slate-800 shadow-sm space-y-6">
+            <h2 className="text-base font-bold text-[#132238] dark:text-white flex items-center gap-2">
+              <CreditCard className="w-4 h-4 text-[#14533C] dark:text-emerald-400" /> Payment Order Details
             </h2>
 
             {paymentOrder ? (
-              <div className="p-4 rounded-2xl border border-teal-600 bg-teal-50/50 dark:bg-teal-950/40 space-y-1 text-xs">
+              <div className="p-4 rounded-2xl border border-[#14533C] bg-emerald-50/50 dark:bg-emerald-950/40 space-y-1 text-xs">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-sm text-slate-900 dark:text-white">
+                  <span className="font-bold text-sm text-[#132238] dark:text-white">
                     Provider: {paymentOrder.provider}
                   </span>
-                  <span className="font-mono text-[11px] bg-teal-100 text-teal-700 dark:bg-teal-900 dark:text-teal-300 px-2 py-0.5 rounded font-bold">
+                  <span className="font-mono text-[11px] bg-emerald-100 text-[#14533C] dark:bg-emerald-900 dark:text-emerald-300 px-2 py-0.5 rounded font-bold">
                     {paymentOrder.status}
                   </span>
                 </div>
@@ -426,54 +433,50 @@ export default function CheckoutPage() {
               </div>
             ) : canShowSimulator ? (
               <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
-                <button
-                  type="button"
-                  disabled={!paymentOrder || simulateWebhookMutation.isPending || isConfirmingPayment || secondsLeft === 0}
+                <Button
+                  variant="primary"
+                  size="lg"
+                  loading={simulateWebhookMutation.isPending}
+                  disabled={!paymentOrder || isConfirmingPayment || secondsLeft === 0}
                   onClick={() => simulateWebhookMutation.mutate('payment.captured')}
-                  className="w-full py-3.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-40 text-white font-bold text-sm shadow-md transition-all flex items-center justify-center gap-2"
+                  className="w-full"
                 >
-                  {simulateWebhookMutation.isPending ? (
-                    <>
-                      <Sparkles className="w-4 h-4 animate-spin" /> Verifying Signed Webhook & Balancing Ledger...
-                    </>
-                  ) : (
-                    <>
-                      <Lock className="w-4 h-4" /> Simulate Payment ({formatPaise(amountPaise)}) via Signed Webhook
-                    </>
-                  )}
-                </button>
+                  {!simulateWebhookMutation.isPending && <Lock className="w-4 h-4" />}
+                  <span>
+                    {simulateWebhookMutation.isPending
+                      ? 'Verifying Signed Webhook & Balancing Ledger...'
+                      : `Simulate Payment (${formatPaise(amountPaise)}) via Signed Webhook`}
+                  </span>
+                </Button>
 
-                <button
-                  type="button"
+                <Button
+                  variant="secondary"
                   disabled={!paymentOrder || simulateWebhookMutation.isPending || isConfirmingPayment}
                   onClick={() => simulateWebhookMutation.mutate('payment.failed')}
-                  className="w-full py-2.5 px-4 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 text-xs font-semibold transition-colors"
+                  className="w-full"
                 >
                   Simulate Payment Failure (Signed Failure Webhook)
-                </button>
+                </Button>
               </div>
             ) : canPayWithRazorpay ? (
               <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
-                <button
-                  type="button"
-                  disabled={!paymentOrder || isOpeningRazorpay || isConfirmingPayment || secondsLeft === 0}
+                <Button
+                  variant="primary"
+                  size="lg"
+                  loading={isOpeningRazorpay || isConfirmingPayment}
+                  disabled={!paymentOrder || secondsLeft === 0}
                   onClick={handlePayWithRazorpay}
-                  className="w-full py-3.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-40 text-white font-bold text-sm shadow-md transition-all flex items-center justify-center gap-2"
+                  className="w-full"
                 >
-                  {isConfirmingPayment ? (
-                    <>
-                      <Sparkles className="w-4 h-4 animate-spin" /> Confirming Payment & Slot...
-                    </>
-                  ) : isOpeningRazorpay ? (
-                    <>
-                      <Sparkles className="w-4 h-4 animate-spin" /> Opening Razorpay Secure Checkout...
-                    </>
-                  ) : (
-                    <>
-                      <Lock className="w-4 h-4" /> Pay {formatPaise(amountPaise)} with Razorpay
-                    </>
-                  )}
-                </button>
+                  {!isOpeningRazorpay && !isConfirmingPayment && <Lock className="w-4 h-4" />}
+                  <span>
+                    {isConfirmingPayment
+                      ? 'Confirming Payment & Slot...'
+                      : isOpeningRazorpay
+                        ? 'Opening Razorpay Secure Checkout...'
+                        : `Pay ${formatPaise(amountPaise)} with Razorpay`}
+                  </span>
+                </Button>
               </div>
             ) : (
               <div
@@ -484,8 +487,8 @@ export default function CheckoutPage() {
               </div>
             )}
 
-            <div className="flex items-center gap-2 text-xs text-slate-400">
-              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+            <div className="flex items-center gap-2 text-xs text-slate-500">
+              <ShieldCheck className="w-4 h-4 text-[#198754] shrink-0" />
               <span>{t.checkout.guarantee}</span>
             </div>
           </div>
@@ -493,38 +496,38 @@ export default function CheckoutPage() {
 
         {/* Order Summary */}
         <div className="space-y-6">
-          <div className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">{t.checkout.orderSummary}</h2>
+          <div className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-[#e3ece7] dark:border-slate-800 shadow-sm space-y-4">
+            <h2 className="text-base font-bold text-[#132238] dark:text-white">{t.checkout.orderSummary}</h2>
 
             <div className="space-y-2 pb-4 border-b border-slate-100 dark:border-slate-800 text-xs">
               <div className="flex justify-between text-slate-600 dark:text-slate-400">
                 <span>Doctor:</span>
-                <span className="font-semibold text-slate-900 dark:text-white">{appt.doctorName}</span>
+                <span className="font-semibold text-[#132238] dark:text-white">{appt.doctorName}</span>
               </div>
               <div className="flex justify-between text-slate-600 dark:text-slate-400">
                 <span>Specialty:</span>
-                <span className="font-semibold text-slate-900 dark:text-white">{appt.specialty}</span>
+                <span className="font-semibold text-[#132238] dark:text-white">{appt.specialty}</span>
               </div>
               <div className="flex justify-between text-slate-600 dark:text-slate-400">
                 <span>Slot (IST):</span>
-                <span className="font-semibold text-slate-900 dark:text-white">
+                <span className="font-semibold text-[#132238] dark:text-white">
                   <ClientTime datetime={appt.slotTime} />
                 </span>
               </div>
               <div className="flex justify-between text-slate-600 dark:text-slate-400">
                 <span>Mode:</span>
-                <span className="font-semibold text-teal-600 dark:text-teal-400">{appt.consultationMode}</span>
+                <span className="font-semibold text-[#14533C] dark:text-emerald-400">{appt.consultationMode}</span>
               </div>
             </div>
 
             <div className="space-y-2 text-xs text-slate-600 dark:text-slate-400">
               <div className="flex justify-between">
                 <span>{t.checkout.consultationFee}</span>
-                <span className="font-medium text-slate-900 dark:text-white">{formatPaise(amountPaise)}</span>
+                <span className="font-medium text-[#132238] dark:text-white">{formatPaise(amountPaise)}</span>
               </div>
-              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex justify-between items-baseline font-bold text-base text-slate-900 dark:text-white">
+              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex justify-between items-baseline font-bold text-base text-[#132238] dark:text-white">
                 <span>{t.checkout.totalPayable}</span>
-                <span className="text-xl text-teal-600 dark:text-teal-400 font-extrabold">
+                <span className="text-xl text-[#14533C] dark:text-emerald-400 font-extrabold tabular-nums">
                   {formatPaise(amountPaise)}
                 </span>
               </div>
@@ -533,29 +536,33 @@ export default function CheckoutPage() {
         </div>
       </div>
 
-      {/* Sticky Mobile Checkout CTA (F-12) */}
+      {/* Sticky Mobile Checkout CTA */}
       {appt.status !== 'CONFIRMED' && (
-        <div className="md:hidden fixed bottom-0 left-0 right-0 p-4 bg-white/95 dark:bg-slate-900/95 border-t border-slate-200 dark:border-slate-800 shadow-xl backdrop-blur-md z-40 flex items-center justify-between gap-4">
+        <div className="md:hidden fixed bottom-0 left-0 right-0 p-4 bg-white/95 dark:bg-slate-900/95 border-t border-[#e3ece7] dark:border-slate-800 shadow-xl backdrop-blur-md z-40 flex items-center justify-between gap-4">
           <div>
             <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block">{t.checkout.totalPayable}</span>
-            <span className="text-lg font-extrabold text-teal-600 dark:text-teal-400">{formatPaise(amountPaise)}</span>
+            <span className="text-lg font-extrabold text-[#14533C] dark:text-emerald-400 tabular-nums">{formatPaise(amountPaise)}</span>
           </div>
           {canShowSimulator ? (
-            <button
+            <Button
+              variant="primary"
+              loading={simulateWebhookMutation.isPending}
+              disabled={!paymentOrder || isConfirmingPayment || secondsLeft === 0}
               onClick={() => simulateWebhookMutation.mutate('payment.captured')}
-              disabled={!paymentOrder || simulateWebhookMutation.isPending || secondsLeft === 0}
-              className="py-2.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-40 text-white font-bold text-xs shadow-md transition-all flex items-center gap-1.5"
             >
-              <Lock className="w-3.5 h-3.5" /> {simulateWebhookMutation.isPending ? 'Simulating...' : 'Simulate Pay'}
-            </button>
+              {!simulateWebhookMutation.isPending && <Lock className="w-3.5 h-3.5" />}
+              <span>{simulateWebhookMutation.isPending ? 'Simulating...' : 'Simulate Pay'}</span>
+            </Button>
           ) : canPayWithRazorpay ? (
-            <button
+            <Button
+              variant="primary"
+              loading={isOpeningRazorpay || isConfirmingPayment}
+              disabled={!paymentOrder || secondsLeft === 0}
               onClick={handlePayWithRazorpay}
-              disabled={!paymentOrder || isOpeningRazorpay || isConfirmingPayment || secondsLeft === 0}
-              className="py-2.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-40 text-white font-bold text-xs shadow-md transition-all flex items-center gap-1.5"
             >
-              <Lock className="w-3.5 h-3.5" /> {isConfirmingPayment ? 'Confirming...' : isOpeningRazorpay ? 'Opening...' : `Pay ${formatPaise(amountPaise)}`}
-            </button>
+              {!isOpeningRazorpay && !isConfirmingPayment && <Lock className="w-3.5 h-3.5" />}
+              <span>{isConfirmingPayment ? 'Confirming...' : isOpeningRazorpay ? 'Opening...' : `Pay ${formatPaise(amountPaise)}`}</span>
+            </Button>
           ) : null}
         </div>
       )}
