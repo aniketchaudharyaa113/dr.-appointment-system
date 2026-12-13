@@ -183,6 +183,40 @@ export function markAllNotificationsRead() {
   return fetchApi('/notifications/read-all', { method: 'POST' });
 }
 
+export async function uploadAndVerifyConsultationAttachment(
+  appointmentId: string,
+  file: { name: string; type: string; size: number } | File,
+): Promise<{ fileKey: string }> {
+  const mimeType = file.type || 'application/pdf';
+  const { uploadUrl, fileKey } = await fetchApi<{
+    uploadUrl: string;
+    fileKey: string;
+  }>(`/consultations/${encodeURIComponent(appointmentId)}/attachments/upload-url`, {
+    method: 'POST',
+    body: JSON.stringify({
+      fileName: file.name,
+      mimeType,
+      sizeBytes: file.size,
+    }),
+  });
+
+  const putRes = await fetch(uploadUrl, {
+    method: 'PUT',
+    headers: { 'Content-Type': mimeType },
+    body: file as BodyInit,
+  });
+  if (!putRes.ok) {
+    throw new Error(`Upload to object storage failed (${putRes.status})`);
+  }
+
+  await fetchApi(`/consultations/${encodeURIComponent(appointmentId)}/attachments/verify`, {
+    method: 'POST',
+    body: JSON.stringify({ fileKey }),
+  });
+
+  return { fileKey };
+}
+
 export function getIstDateOffset(offsetDays = 0): string {
   const target = new Date(Date.now() + offsetDays * 24 * 60 * 60 * 1000);
   return new Intl.DateTimeFormat('en-CA', {

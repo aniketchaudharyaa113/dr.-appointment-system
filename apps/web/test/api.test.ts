@@ -7,6 +7,7 @@ import {
   markNotificationRead,
   refreshAccessToken,
   setCurrentUser,
+  uploadAndVerifyConsultationAttachment,
 } from '../src/lib/api.ts';
 
 describe('Web fetchApi & Single-flight token refresh', () => {
@@ -170,6 +171,80 @@ describe('Web fetchApi & Single-flight token refresh', () => {
       assert.ok(calls[0].url.endsWith('/notifications/notif-42/read'));
       assert.strictEqual(calls[1].method, 'POST');
       assert.ok(calls[1].url.endsWith('/notifications/read-all'));
+    } finally {
+      global.fetch = originalFetch;
+      setCurrentUser(null);
+    }
+  });
+
+  it('P1-8: verifies uploaded attachment before returning fileKey and rejects when verify fails', async () => {
+    const originalFetch = global.fetch;
+    const steps: string[] = [];
+    try {
+      setCurrentUser({
+        id: 'u1',
+        name: 'Patient One',
+        email: 'p1@medibook.test',
+        role: 'PATIENT',
+        token: 'tok-123',
+      });
+      global.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        steps.push(`${init?.method || 'GET'} ${url}`);
+        if (url.endsWith('/attachments/upload-url')) {
+          return new Response(
+            JSON.stringify({ uploadUrl: 'http://minio.local/presigned-put', fileKey: 'appointments/a1/doc.pdf' }),
+            { status: 201, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url === 'http://minio.local/presigned-put') {
+          return new Response(null, { status: 200 });
+        }
+        if (url.endsWith('/attachments/verify')) {
+          return new Response(JSON.stringify({ isVerified: true }), {
+            status: 201,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(null, { status: 404 });
+      }) as any;
+
+      const verified = await uploadAndVerifyConsultationAttachment('a1', {
+        name: 'lab.pdf',
+        type: 'application/pdf',
+        size: 128,
+      });
+      assert.strictEqual(verified.fileKey, 'appointments/a1/doc.pdf');
+      assert.strictEqual(steps.length, 3);
+      assert.ok(steps[0].includes('/attachments/upload-url'));
+      assert.strictEqual(steps[1], 'PUT http://minio.local/presigned-put');
+      assert.ok(steps[2].includes('/attachments/verify'));
+
+      // When verify returns 400, helper throws BEFORE any chat message can be emitted
+      global.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/attachments/upload-url')) {
+          return new Response(
+            JSON.stringify({ uploadUrl: 'http://minio.local/put2', fileKey: 'k2' }),
+            { status: 201, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url === 'http://minio.local/put2') return new Response(null, { status: 200 });
+        return new Response(JSON.stringify({ message: 'Invalid magic bytes' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }) as any;
+
+      await assert.rejects(
+        () =>
+          uploadAndVerifyConsultationAttachment('a1', {
+            name: 'bad.pdf',
+            type: 'application/pdf',
+            size: 64,
+          }),
+        /Invalid magic bytes/,
+      );
     } finally {
       global.fetch = originalFetch;
       setCurrentUser(null);

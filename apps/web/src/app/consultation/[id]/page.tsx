@@ -25,7 +25,7 @@ import {
   Trash2,
   Clock,
 } from 'lucide-react';
-import { fetchApi, getAuthToken } from '@/lib/api';
+import { fetchApi, getAuthToken, uploadAndVerifyConsultationAttachment } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { registerSocket } from '@/lib/socket-registry';
 import { ClientTime } from '@/components/client-time';
@@ -471,34 +471,26 @@ export default function ConsultationRoomPage() {
     setUploading(true);
     setChatError(null);
     try {
-      const { uploadUrl, fileKey } = await fetchApi<{
-        uploadUrl: string;
-        fileKey: string;
-      }>(`/consultations/${appointmentId}/attachments/upload-url`, {
-        method: 'POST',
-        body: JSON.stringify({
-          fileName: file.name,
-          mimeType: file.type || 'application/pdf',
-          sizeBytes: file.size,
-        }),
-      });
-
-      const putRes = await fetch(uploadUrl, {
-        method: 'PUT',
-        headers: { 'Content-Type': file.type || 'application/pdf' },
-        body: file,
-      });
-      if (!putRes.ok) {
-        throw new Error(`Upload to object storage failed (${putRes.status})`);
-      }
+      const { fileKey } = await uploadAndVerifyConsultationAttachment(appointmentId, file);
 
       if (socketRef.current?.connected) {
-        socketRef.current.emit('send_message', {
-          appointmentId,
-          content: `Attached file: ${file.name}`,
-          attachmentUrl: fileKey,
-          attachmentType: file.type,
-        });
+        socketRef.current.emit(
+          'send_message',
+          {
+            appointmentId,
+            content: `Attached file: ${file.name}`,
+            attachmentUrl: fileKey,
+            attachmentType: file.type,
+          },
+          (ack: any) => {
+            if (ack?.error) setChatError(ack.error);
+            if (ack?.message) {
+              setMessages((prev) =>
+                prev.some((m) => m.id === ack.message.id) ? prev : [...prev, ack.message],
+              );
+            }
+          },
+        );
       } else {
         const msg = await fetchApi<ChatMessage>(`/consultations/${appointmentId}/messages`, {
           method: 'POST',
