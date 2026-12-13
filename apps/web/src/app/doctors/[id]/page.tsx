@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import React, { useState, useEffect, useRef } from 'react';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useI18n } from '@/lib/i18n';
@@ -60,9 +60,13 @@ export default function DoctorProfilePage() {
   const { t } = useI18n();
   const params = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const doctorId = params?.id as string;
   const { user } = useAuth();
+  const deepLinkSlot = searchParams.get('slot');
+  const deepLinkHoldToken = searchParams.get('holdToken');
+  const resumedDeepLinkRef = useRef(false);
 
   const dateTabs = [
     { key: getIstDateOffset(0), label: 'Today' },
@@ -93,6 +97,35 @@ export default function DoctorProfilePage() {
     queryFn: () => fetchApi<GeneratedSlot[]>(`/doctors/${doctorId}/slots?date=${selectedDate}`),
     enabled: !!doctorId && !!selectedDate,
   });
+
+  // Resume deep-linked slot hold (?slot=&holdToken=) from AI assistant without burning another hold
+  useEffect(() => {
+    if (resumedDeepLinkRef.current || !deepLinkSlot || !deepLinkHoldToken) return;
+    const parsedSlot = new Date(deepLinkSlot);
+    if (Number.isNaN(parsedSlot.getTime())) return;
+
+    resumedDeepLinkRef.current = true;
+    const istDate = parsedSlot.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    setSelectedDate(istDate);
+    setHoldData({
+      holdToken: deepLinkHoldToken,
+      slotTime: parsedSlot.toISOString(),
+      expiresAt: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
+    });
+    setSelectedSlot({
+      slotTime: parsedSlot.toISOString(),
+      displayTime: parsedSlot.toLocaleTimeString('en-GB', {
+        timeZone: 'Asia/Kolkata',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }),
+      isAvailable: false,
+      isHeld: true,
+      isBooked: false,
+      isOnLeave: false,
+    });
+  }, [deepLinkSlot, deepLinkHoldToken]);
 
   // Countdown from real server hold expiresAt
   useEffect(() => {

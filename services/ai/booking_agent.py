@@ -177,17 +177,45 @@ class RealBookingAgent:
                 doc_name_display = selected_doc.get("user", {}).get("name") or selected_doc.get("name") or "Doctor"
                 fee_inr = round(int(selected_doc.get("consultationFeePaise", 80000)) / 100)
 
-                # Explicit slot time requested -> acquire real Redis hold via POST /appointments/hold
+                # Explicit slot time requested -> verify exact match before calling POST /appointments/hold
                 time_match = re.search(r"\b(\d{1,2}:\d{2})\b", message)
-                if time_match and intent == "book_or_hold" and slots:
+                top_times = ", ".join(
+                    str(s.get("displayTime") or s.get("slotTime", ""))[:5]
+                    for s in slots[:4]
+                ) or "check doctor schedule"
+
+                if time_match and intent == "book_or_hold":
                     req_hhmm = time_match.group(1).zfill(5)
                     matching_slot = next(
                         (
                             s for s in slots
-                            if str(s.get("displayTime", s.get("slotTime", ""))).startswith(req_hhmm)
+                            if str(s.get("displayTime") or s.get("slotTime", "")).startswith(req_hhmm)
                         ),
-                        slots[0],
+                        None,
                     )
+                    if matching_slot is None:
+                        return {
+                            "handled": True,
+                            "reply": (
+                                f"Slot `{req_hhmm}` IST is unavailable with **{doc_name_display}** on {target_date}. "
+                                f"Available IST slots: {top_times}."
+                            ),
+                            "tool_call": {
+                                "tool": "search_doctors",
+                                "arguments": {
+                                    "doctorId": selected_doc["id"],
+                                    "doctorName": doc_name_display,
+                                    "specialty": selected_doc.get("specialty"),
+                                    "date": target_date,
+                                    "availableSlots": [
+                                        str(s.get("displayTime") or s.get("slotTime", ""))[:5]
+                                        for s in slots[:5]
+                                    ],
+                                },
+                                "requires_confirmation": True,
+                            },
+                        }
+
                     slot_iso = (
                         matching_slot.get("slotIso")
                         or (
@@ -201,47 +229,49 @@ class RealBookingAgent:
                         headers=headers,
                         json={"doctorId": selected_doc["id"], "slotTime": slot_iso},
                     )
-                if hold_resp.is_success:
-                    hold_data = hold_resp.json()
-                    return {
-                        "handled": True,
-                        "reply": (
-                            f"Reserved a 10-minute slot hold with **{doc_name_display}** ({selected_doc.get('specialty')}) "
-                            f"for `{slot_iso}` (Fee: ₹{fee_inr}). Please confirm on the doctor page to proceed to checkout."
-                        ),
-                        "tool_call": {
-                            "tool": "hold_slot",
-                            "arguments": {
-                                "doctorId": selected_doc["id"],
-                                "doctorName": doc_name_display,
-                                "slotTime": slot_iso,
-                                "holdToken": hold_data.get("holdToken"),
-                                "expiresInSeconds": hold_data.get("expiresInSeconds", 600),
+                    if hold_resp.is_success:
+                        hold_data = hold_resp.json()
+                        return {
+                            "handled": True,
+                            "reply": (
+                                f"Reserved a 10-minute slot hold with **{doc_name_display}** ({selected_doc.get('specialty')}) "
+                                f"for `{slot_iso}` (Fee: ₹{fee_inr}). Open your doctor profile link to confirm and proceed to checkout."
+                            ),
+                            "tool_call": {
+                                "tool": "hold_slot",
+                                "arguments": {
+                                    "doctorId": selected_doc["id"],
+                                    "doctorName": doc_name_display,
+                                    "slotTime": slot_iso,
+                                    "holdToken": hold_data.get("holdToken"),
+                                    "expiresInSeconds": hold_data.get("expiresInSeconds", 600),
+                                },
+                                "requires_confirmation": True,
                             },
-                            "requires_confirmation": True,
-                        },
-                    }
+                        }
 
-            top_times = ", ".join(str(s.get("slotTime", ""))[:5] for s in slots[:4]) or "check doctor schedule"
-            return {
-                "handled": True,
-                "reply": (
-                    f"Found **{doc_name_display}** ({selected_doc.get('specialty')}, ₹{fee_inr}) on MediBook. "
-                    f"Available IST slots for {target_date}: {top_times}. "
-                    f"Confirm to open their booking calendar and place a 10-minute hold."
-                ),
-                "tool_call": {
-                    "tool": "search_doctors",
-                    "arguments": {
-                        "doctorId": selected_doc["id"],
-                        "doctorName": doc_name_display,
-                        "specialty": selected_doc.get("specialty"),
-                        "date": target_date,
-                        "availableSlots": [s.get("slotTime") for s in slots[:5]],
+                return {
+                    "handled": True,
+                    "reply": (
+                        f"Found **{doc_name_display}** ({selected_doc.get('specialty')}, ₹{fee_inr}) on CuraBridge. "
+                        f"Available IST slots for {target_date}: {top_times}. "
+                        f"Open the booking calendar to select a time and place a 10-minute hold."
+                    ),
+                    "tool_call": {
+                        "tool": "search_doctors",
+                        "arguments": {
+                            "doctorId": selected_doc["id"],
+                            "doctorName": doc_name_display,
+                            "specialty": selected_doc.get("specialty"),
+                            "date": target_date,
+                            "availableSlots": [
+                                str(s.get("displayTime") or s.get("slotTime", ""))[:5]
+                                for s in slots[:5]
+                            ],
+                        },
+                        "requires_confirmation": True,
                     },
-                    "requires_confirmation": True,
-                },
-            }
+                }
         except Exception as err:
             return {
                 "handled": True,

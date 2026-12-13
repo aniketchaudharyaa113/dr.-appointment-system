@@ -69,10 +69,18 @@ export function AiDrawer() {
             href: '/emergency',
           };
         } else if (data.toolCall?.arguments?.doctorId) {
+          const args = data.toolCall.arguments;
+          const isHold =
+            data.toolCall.tool === 'hold_slot' && args.slotTime && args.holdToken;
+          const deepLink = isHold
+            ? `/doctors/${args.doctorId}?slot=${encodeURIComponent(args.slotTime)}&holdToken=${encodeURIComponent(args.holdToken)}`
+            : `/doctors/${args.doctorId}`;
           suggestedAction = {
             type: 'BOOK_DOCTOR',
-            label: `Book ${data.toolCall.arguments.doctorName || data.recommendedSpecialty || 'Doctor'}`,
-            href: `/doctors/${data.toolCall.arguments.doctorId}`,
+            label: isHold
+              ? `Confirm Slot with ${args.doctorName || data.recommendedSpecialty || 'Doctor'}`
+              : `Book ${args.doctorName || data.recommendedSpecialty || 'Doctor'}`,
+            href: deepLink,
           };
         } else if (data.recommendedSpecialty) {
           suggestedAction = {

@@ -192,6 +192,96 @@ def test_booking_agent_calls_real_api_with_user_jwt():
             os.environ.pop("API_INTERNAL_URL", None)
 
 
+def test_booking_agent_without_clock_time_and_unavailable_time():
+    captured_posts = []
+
+    class FakeApi(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_GET(self):
+            if self.path.startswith("/api/doctors/doc-1/slots"):
+                body = {
+                    "slots": [
+                        {
+                            "displayTime": "14:30",
+                            "slotTime": "2026-12-20T09:00:00.000Z",
+                            "isAvailable": True,
+                        }
+                    ]
+                }
+            elif self.path.startswith("/api/doctors"):
+                body = {
+                    "items": [
+                        {
+                            "id": "doc-1",
+                            "specialty": "Cardiology",
+                            "consultationFeePaise": 80000,
+                            "user": {"name": "Dr. Subhash Chandra"},
+                        }
+                    ]
+                }
+            else:
+                body = {}
+            raw = json.dumps(body).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_POST(self):
+            captured_posts.append(self.path)
+            raw = json.dumps({"ok": True}).encode()
+            self.send_response(201)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    server = HTTPServer(("127.0.0.1", 0), FakeApi)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    old_api_url = os.environ.get("API_INTERNAL_URL")
+    os.environ["API_INTERNAL_URL"] = f"http://127.0.0.1:{port}/api"
+    client = TestClient(app)
+
+    try:
+        # 1. No clock time -> no NameError, no POST /appointments/hold, returns real displayTime
+        no_time_res = client.post(
+            "/chat",
+            headers={"Authorization": "Bearer user.jwt"},
+            json={"message": "Book appointment with Dr. Subhash Chandra tomorrow"},
+        )
+        assert no_time_res.status_code == 200
+        d1 = no_time_res.json()
+        assert d1["tool_call"]["tool"] == "search_doctors"
+        assert "14:30" in d1["reply"]
+        assert "2026-" not in d1["tool_call"]["arguments"]["availableSlots"][0]
+        assert captured_posts == []
+
+        # 2. Clock time not on grid -> says unavailable, does NOT hold slots[0]
+        bad_time_res = client.post(
+            "/chat",
+            headers={"Authorization": "Bearer user.jwt"},
+            json={"message": "Hold slot 16:00 with Dr. Subhash Chandra tomorrow"},
+        )
+        assert bad_time_res.status_code == 200
+        d2 = bad_time_res.json()
+        assert d2["tool_call"]["tool"] == "search_doctors"
+        assert "unavailable" in d2["reply"].lower()
+        assert "14:30" in d2["reply"]
+        assert captured_posts == []
+    finally:
+        server.shutdown()
+        if old_api_url is not None:
+            os.environ["API_INTERNAL_URL"] = old_api_url
+        else:
+            os.environ.pop("API_INTERNAL_URL", None)
+
+
 def test_copilot_soap_note_generation():
     client = TestClient(app)
     payload = {
