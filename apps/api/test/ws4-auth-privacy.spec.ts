@@ -463,4 +463,74 @@ describe('WS4: Auth, Privacy, Env & Ambulance Hardening (B5, B15, B20, B23)', ()
       false,
     );
   });
+
+  it('P1-13: marks expired refresh tokens EXPIRED without theft wipe and serves grace successor pair', async () => {
+    const patient = await seedPatient(ctx.prisma, 'p1-13-refresh');
+    const rawExpired = 'expired-refresh-token-value-1';
+    const rawActive = 'active-refresh-token-value-2';
+
+    const expiredRow = await ctx.prisma.refreshToken.create({
+      data: {
+        userId: patient.id,
+        tokenHash: createHash('sha256').update(rawExpired).digest('hex'),
+        expiresAt: new Date(Date.now() - 60_000),
+      },
+    });
+    const activeRow = await ctx.prisma.refreshToken.create({
+      data: {
+        userId: patient.id,
+        tokenHash: createHash('sha256').update(rawActive).digest('hex'),
+        expiresAt: new Date(Date.now() + 3_600_000),
+      },
+    });
+
+    // Retry an expired refresh token twice -> both 401 expired, never REUSE_THEFT
+    for (let i = 0; i < 2; i++) {
+      const res = await ctx.app.inject({
+        method: 'POST',
+        url: '/api/auth/refresh',
+        payload: { refreshToken: rawExpired },
+      });
+      expect(res.statusCode).toBe(401);
+      expect(res.json().message).toContain('expired');
+    }
+
+    const updatedExpiredRow = await ctx.prisma.refreshToken.findUnique({
+      where: { id: expiredRow.id },
+    });
+    expect(updatedExpiredRow?.revokedReason).toBe('EXPIRED');
+
+    // Sibling active session remains intact after expired-token retries
+    const stillActiveRow = await ctx.prisma.refreshToken.findUnique({
+      where: { id: activeRow.id },
+    });
+    expect(stillActiveRow?.isRevoked).toBe(false);
+
+    // Grace reuse of active token rejects non-destructively without revoking sessions
+    const firstRotate = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/auth/refresh',
+      payload: { refreshToken: rawActive },
+    });
+    expect(firstRotate.statusCode).toBe(200);
+    const rotatedCookie = (firstRotate.headers['set-cookie'] as string).match(
+      /refreshToken=([^;]+)/,
+    )?.[1]!;
+
+    const graceRetry = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/auth/refresh',
+      payload: { refreshToken: rawActive },
+    });
+    expect(graceRetry.statusCode).toBe(401);
+    expect(graceRetry.json().message).toContain('already rotated');
+
+    // Successor token from firstRotate still works (sessions were NOT wiped)
+    const successorRotate = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/auth/refresh',
+      payload: { refreshToken: rotatedCookie },
+    });
+    expect(successorRotate.statusCode).toBe(200);
+  });
 });

@@ -282,6 +282,14 @@ export class AuthService {
         return { status: 'INACTIVE' as const };
       }
 
+      if (new Date() > stored.expiresAt) {
+        await tx.refreshToken.updateMany({
+          where: { id: stored.id, isRevoked: false },
+          data: { isRevoked: true, revokedReason: 'EXPIRED' },
+        });
+        return { status: 'EXPIRED' as const };
+      }
+
       // Atomic compare-and-set rotation inside transaction
       const updated = await tx.refreshToken.updateMany({
         where: { id: stored.id, isRevoked: false },
@@ -297,12 +305,8 @@ export class AuthService {
         };
       }
 
-      if (new Date() > stored.expiresAt) {
-        return { status: 'EXPIRED' as const };
-      }
-
       const tokens = this.generateTokens(stored.user);
-      await tx.refreshToken.create({
+      const successor = await tx.refreshToken.create({
         data: {
           userId: stored.user.id,
           tokenHash: tokens.hashedRefreshToken,
@@ -310,9 +314,17 @@ export class AuthService {
         },
       });
 
+      const graceClient = this.redis.getClient();
+      if (graceClient) {
+        await graceClient
+          .set(`refresh_grace:${stored.id}`, '1', 'EX', 10)
+          .catch(() => {});
+      }
+
       return {
         status: 'ROTATED' as const,
         tokenId: stored.id,
+        successorId: successor.id,
         accessToken: tokens.accessToken,
         refreshToken: tokens.rawRefreshToken,
       };
@@ -328,6 +340,10 @@ export class AuthService {
       throw new UnauthorizedException('Refresh token has expired');
     }
     if (rotationOutcome.status === 'ALREADY_REVOKED') {
+      if (rotationOutcome.revokedReason === 'EXPIRED') {
+        throw new UnauthorizedException('Refresh token has expired');
+      }
+
       // Logged-out or administratively invalidated tokens fail without nuking other sessions
       if (
         rotationOutcome.revokedReason === 'LOGOUT' ||
@@ -340,7 +356,7 @@ export class AuthService {
 
       const client = this.redis.getClient();
       const inGraceWindow = client
-        ? Boolean(await client.get(`refresh_grace:${rotationOutcome.tokenId}`))
+        ? Boolean(await client.get(`refresh_grace:${rotationOutcome.tokenId}`).catch(() => null))
         : false;
 
       if (inGraceWindow) {
@@ -366,13 +382,6 @@ export class AuthService {
       throw new UnauthorizedException(
         'Security alert: Refresh token reuse detected. All sessions revoked.',
       );
-    }
-
-    const client = this.redis.getClient();
-    if (client) {
-      await client
-        .set(`refresh_grace:${rotationOutcome.tokenId}`, '1', 'EX', 10)
-        .catch(() => {});
     }
 
     return {
