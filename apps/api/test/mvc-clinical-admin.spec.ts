@@ -112,4 +112,98 @@ describe('MVC Routes & Clinical/Admin Bug Fixes', () => {
     expect(filteredRes.json()).toHaveLength(1);
     expect(filteredRes.json()[0].action).toContain('DOCTOR_VERIFICATION');
   });
+
+  it('P1-18: scopes clinical summary to requesting doctor encounters and audits PHI reads', async () => {
+    const { user: docUser1, doctor: doc1 } = await seedVerifiedDoctor(ctx.prisma, {
+      name: 'Dr. One Clinic',
+    });
+    const { user: docUser2, doctor: doc2 } = await seedVerifiedDoctor(ctx.prisma, {
+      name: 'Dr. Two Dermatology',
+    });
+    const patient = await seedPatient(ctx.prisma, 'p1-18-patient');
+
+    const appt1 = await ctx.prisma.appointment.create({
+      data: {
+        bookingRef: 'MB-20261213-111',
+        patientId: patient.id,
+        doctorId: doc1.id,
+        slotTime: new Date(Date.now() + 3600_000),
+        status: 'CONFIRMED',
+      },
+    });
+    const appt2 = await ctx.prisma.appointment.create({
+      data: {
+        bookingRef: 'MB-20261213-112',
+        patientId: patient.id,
+        doctorId: doc2.id,
+        slotTime: new Date(Date.now() - 14 * 86400_000),
+        status: 'COMPLETED',
+      },
+    });
+
+    await ctx.prisma.patientVitals.createMany({
+      data: [
+        { appointmentId: appt1.id, patientId: patient.id, systolicBp: 118, heartRate: 70 },
+        { appointmentId: appt2.id, patientId: patient.id, systolicBp: 165, heartRate: 105 },
+      ],
+    });
+    await ctx.prisma.labOrder.createMany({
+      data: [
+        {
+          appointmentId: appt1.id,
+          doctorId: doc1.id,
+          patientId: patient.id,
+          testName: 'CBC',
+          testCode: 'CBC01',
+        },
+        {
+          appointmentId: appt2.id,
+          doctorId: doc2.id,
+          patientId: patient.id,
+          testName: 'Secret Dermatology Biopsy',
+          testCode: 'BIOPSY9',
+        },
+      ],
+    });
+    await ctx.prisma.prescription.createMany({
+      data: [
+        {
+          appointmentId: appt1.id,
+          doctorId: doc1.id,
+          patientId: patient.id,
+          diagnosis: 'Mild Hypertension',
+          medicines: [{ name: 'Amlodipine', dosage: '5mg', frequency: '0-0-1', durationDays: 7 }],
+        },
+        {
+          appointmentId: appt2.id,
+          doctorId: doc2.id,
+          patientId: patient.id,
+          diagnosis: 'Confidential Derm Condition',
+          medicines: [{ name: 'Isotretinoin', dosage: '20mg', frequency: '1-0-0', durationDays: 30 }],
+        },
+      ],
+    });
+
+    const doc1Res = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/patients/${patient.id}/clinical-summary`,
+      headers: { authorization: `Bearer ${signJwtForUser(docUser1)}` },
+    });
+    expect(doc1Res.statusCode).toBe(200);
+    const body = doc1Res.json();
+
+    expect(body.vitalsHistory).toHaveLength(1);
+    expect(body.vitalsHistory[0].systolicBp).toBe(118);
+    expect(body.labOrders.map((l: any) => l.testName)).toEqual(['CBC']);
+    expect(body.prescriptions.map((p: any) => p.diagnosis)).toEqual(['Mild Hypertension']);
+
+    const phiAudit = await ctx.prisma.auditLog.findFirst({
+      where: {
+        userId: docUser1.id,
+        action: 'PHI_CLINICAL_SUMMARY_READ',
+        resourceId: patient.id,
+      },
+    });
+    expect(phiAudit).toBeTruthy();
+  });
 });

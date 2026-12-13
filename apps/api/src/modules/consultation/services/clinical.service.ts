@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../platform/database/prisma.service';
 import { RealtimeService } from '../../platform/realtime/realtime.service';
+import { AuditService } from '../../platform/audit/audit.service';
 
 export interface RecordVitalsDto {
   systolicBp?: number;
@@ -37,6 +38,7 @@ export class ClinicalService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(RealtimeService) private readonly realtime: RealtimeService,
+    @Inject(AuditService) private readonly audit: AuditService,
   ) {}
 
   /**
@@ -296,21 +298,30 @@ export class ClinicalService {
   }
 
   /**
-   * Aggregates a patient's longitudinal Health Passport (vitals, lab orders, prescriptions)
+   * Aggregates a patient's longitudinal Health Passport (vitals, lab orders, prescriptions).
+   * When scopedDoctorId is provided (non-admin clinician access), filters clinical records
+   * strictly to encounters belonging to that doctor.
    */
-  async getHealthPassport(patientId: string) {
+  async getHealthPassport(patientId: string, scopedDoctorId?: string) {
+    const vitalsWhere = scopedDoctorId
+      ? { patientId, appointment: { doctorId: scopedDoctorId } }
+      : { patientId };
+    const doctorScopedWhere = scopedDoctorId
+      ? { patientId, doctorId: scopedDoctorId }
+      : { patientId };
+
     const [patient, vitals, labOrders, prescriptions] = await Promise.all([
       this.prisma.user.findUnique({
         where: { id: patientId },
         select: { id: true, name: true, email: true, phone: true },
       }),
       this.prisma.patientVitals.findMany({
-        where: { patientId },
+        where: vitalsWhere,
         orderBy: { recordedAt: 'desc' },
         take: 10,
       }),
       this.prisma.labOrder.findMany({
-        where: { patientId },
+        where: doctorScopedWhere,
         orderBy: { createdAt: 'desc' },
         take: 20,
         include: {
@@ -320,7 +331,7 @@ export class ClinicalService {
         },
       }),
       this.prisma.prescription.findMany({
-        where: { patientId },
+        where: doctorScopedWhere,
         orderBy: { createdAt: 'desc' },
         take: 20,
         include: {
@@ -363,13 +374,16 @@ export class ClinicalService {
 
   /**
    * Allows a treating doctor (with an active/completed appointment) or admin
-   * to view a patient's clinical summary without exposing patient email.
+   * to view a patient's clinical summary without exposing patient email or other doctors' notes.
+   * Always records a PHI read audit log.
    */
   async getAuthorizedPatientSummary(
     patientId: string,
     requesterId: string,
     requesterRole: string,
   ) {
+    let scopedDoctorId: string | undefined;
+
     if (requesterRole !== 'ADMIN') {
       if (requesterRole !== 'DOCTOR') {
         throw new ForbiddenException('Only treating doctors or administrators can access patient summaries');
@@ -380,17 +394,30 @@ export class ClinicalService {
           doctor: { userId: requesterId },
           status: { in: ['CONFIRMED', 'IN_PROGRESS', 'COMPLETED'] },
         },
-        select: { id: true },
+        orderBy: { slotTime: 'desc' },
+        select: { id: true, doctorId: true },
       });
       if (!treatingAppt) {
         throw new ForbiddenException('No active or completed care relationship with this patient');
       }
+      scopedDoctorId = treatingAppt.doctorId;
     }
 
-    const passport = await this.getHealthPassport(patientId);
+    const passport = await this.getHealthPassport(patientId, scopedDoctorId);
     if (!passport.patient) {
       throw new NotFoundException('Patient not found');
     }
+
+    await this.audit.log({
+      userId: requesterId,
+      action: 'PHI_CLINICAL_SUMMARY_READ',
+      resource: 'PATIENT_CLINICAL_SUMMARY',
+      resourceId: patientId,
+      details: {
+        requesterRole,
+        scopedDoctorId: scopedDoctorId ?? 'ALL_ADMIN',
+      },
+    });
 
     return {
       patient: {
