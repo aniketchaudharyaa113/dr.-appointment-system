@@ -635,4 +635,83 @@ describe('Slice 2: Real Outbox Relay, BullMQ Workers, Mailpit, Reminders, Crash 
       await engine.close();
     }
   });
+
+  it('P1-17: handles APPOINTMENT_CANCELLED and APPOINTMENT_NO_SHOW outbox events with notifications and reminder cleanup', async () => {
+    const { patient, doctor, appt: cancelAppt } = await seedAppointment(48);
+    const { patient: noShowPatient, doctor: noShowDoc, appt: noShowAppt } = await seedAppointment(48);
+
+    const engine = new WorkerEngine({
+      prisma,
+      redisUrl,
+      mailer,
+      logger,
+    });
+
+    try {
+      await engine.reminderQueue.add(
+        'reminder-24h',
+        { appointmentId: cancelAppt.id, hoursBefore: 24 },
+        { jobId: `reminder-24h-${cancelAppt.id}`, delay: 600_000 },
+      );
+
+      const evCancel = await prisma.outboxEvent.create({
+        data: {
+          aggregateType: 'APPOINTMENT',
+          aggregateId: cancelAppt.id,
+          eventType: 'APPOINTMENT_CANCELLED',
+          payload: { appointmentId: cancelAppt.id, reason: 'Doctor no-show auto-cancel' },
+        },
+      });
+
+      const evNoShow = await prisma.outboxEvent.create({
+        data: {
+          aggregateType: 'APPOINTMENT',
+          aggregateId: noShowAppt.id,
+          eventType: 'APPOINTMENT_NO_SHOW',
+          payload: { appointmentId: noShowAppt.id, reason: 'Patient did not join' },
+        },
+      });
+
+      await engine.pollOutboxOnce();
+
+      await waitUntil(async () => {
+        const [r1, r2] = await Promise.all([
+          prisma.outboxEvent.findUnique({ where: { id: evCancel.id } }),
+          prisma.outboxEvent.findUnique({ where: { id: evNoShow.id } }),
+        ]);
+        return r1?.status === 'PROCESSED' && r2?.status === 'PROCESSED';
+      });
+
+      // Scheduled reminder for cancelled appointment must be removed
+      expect(await engine.reminderQueue.getJob(`reminder-24h-${cancelAppt.id}`)).toBeUndefined();
+
+      // Both patient & doctor notified for both event styles
+      expect(
+        await prisma.notification.count({
+          where: { userId: patient.id, type: 'APPOINTMENT_CANCELLED' },
+        }),
+      ).toBe(1);
+      expect(
+        await prisma.notification.count({
+          where: { userId: doctor.userId, type: 'APPOINTMENT_CANCELLED' },
+        }),
+      ).toBe(1);
+      expect(
+        await prisma.notification.count({
+          where: { userId: noShowPatient.id, type: 'APPOINTMENT_NO_SHOW' },
+        }),
+      ).toBe(1);
+      expect(
+        await prisma.notification.count({
+          where: { userId: noShowDoc.userId, type: 'APPOINTMENT_NO_SHOW' },
+        }),
+      ).toBe(1);
+
+      const mailRes = await fetch(`${mailpitApiUrl}/messages`);
+      const mailJson = (await mailRes.json()) as { total: number };
+      expect(mailJson.total).toBe(4);
+    } finally {
+      await engine.close();
+    }
+  });
 });

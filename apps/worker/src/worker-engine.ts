@@ -278,6 +278,8 @@ export class WorkerEngine {
         break;
       }
 
+      case 'APPOINTMENT_CANCELLED':
+      case 'APPOINTMENT_NO_SHOW':
       case 'AppointmentCancelled':
       case 'AppointmentCancelledByDoctor':
       case 'APPOINTMENT_EXPIRED':
@@ -501,17 +503,25 @@ export class WorkerEngine {
     if (!appt) return;
 
     const isExpired = eventType === 'APPOINTMENT_EXPIRED';
+    const isNoShow = eventType === 'APPOINTMENT_NO_SHOW';
     const safeBookingRef = escapeHtml(appt.bookingRef || appt.id.slice(0, 8));
     const safeDoctorName = escapeHtml(appt.doctor.user.name);
     const safePatientName = escapeHtml(appt.patient.name);
-    const safeReason = escapeHtml(reason || appt.cancellationReason || 'Cancelled');
+    const safeReason = escapeHtml(
+      reason || appt.cancellationReason || (isNoShow ? 'Patient did not join within grace window' : 'Cancelled'),
+    );
 
+    const shortRef = appt.bookingRef || appt.id.slice(0, 8);
     const title = isExpired
-      ? `Appointment Payment Window Expired (${appt.bookingRef || appt.id.slice(0, 8)})`
-      : `Appointment Cancelled (${appt.bookingRef || appt.id.slice(0, 8)})`;
+      ? `Appointment Payment Window Expired (${shortRef})`
+      : isNoShow
+        ? `Appointment Marked as No-Show (${shortRef})`
+        : `Appointment Cancelled (${shortRef})`;
     const body = isExpired
       ? `Your unpaid reservation with Dr. ${appt.doctor.user.name} expired and the slot was released.`
-      : `Your appointment with Dr. ${appt.doctor.user.name} was cancelled. Reason: ${reason || appt.cancellationReason || 'Cancelled'}.`;
+      : isNoShow
+        ? `Your consultation with Dr. ${appt.doctor.user.name} was marked as NO_SHOW because attendance was not recorded within the window.`
+        : `Your appointment with Dr. ${appt.doctor.user.name} was cancelled. Reason: ${reason || appt.cancellationReason || 'Cancelled'}.`;
 
     // 1. Notify patient (in-app & email with escaped HTML)
     await this.prisma.notification.create({
@@ -526,21 +536,27 @@ export class WorkerEngine {
 
     await this.mailer.sendMail({
       to: appt.patient.email,
-      subject: `MediBook: ${title}`,
+      subject: `CuraBridge: ${title}`,
       text: body,
       html: isExpired
         ? `<p>Your unpaid reservation with Dr. <strong>${safeDoctorName}</strong> expired and the slot was released.</p><p><strong>Booking Reference:</strong> ${safeBookingRef}</p>`
-        : `<p>Your appointment with Dr. <strong>${safeDoctorName}</strong> was cancelled.</p><p><strong>Reason:</strong> ${safeReason}</p><p><strong>Booking Reference:</strong> ${safeBookingRef}</p>`,
+        : isNoShow
+          ? `<p>Your consultation with Dr. <strong>${safeDoctorName}</strong> was marked as a <strong>No-Show</strong>.</p><p><strong>Reason:</strong> ${safeReason}</p><p><strong>Booking Reference:</strong> ${safeBookingRef}</p>`
+          : `<p>Your appointment with Dr. <strong>${safeDoctorName}</strong> was cancelled.</p><p><strong>Reason:</strong> ${safeReason}</p><p><strong>Booking Reference:</strong> ${safeBookingRef}</p>`,
     });
 
-    // P1-10 (a): Notify doctor as well
+    // Notify doctor as well
     if (appt.doctor?.userId && appt.doctor?.user?.email) {
       const docTitle = isExpired
         ? `Slot Payment Expired (${safeBookingRef})`
-        : `Appointment Cancelled (${safeBookingRef})`;
+        : isNoShow
+          ? `Patient No-Show (${safeBookingRef})`
+          : `Appointment Cancelled (${safeBookingRef})`;
       const docBody = isExpired
         ? `Unpaid reservation by patient ${appt.patient.name} expired and the slot was released.`
-        : `Appointment with patient ${appt.patient.name} was cancelled. Reason: ${reason || appt.cancellationReason || 'Cancelled'}.`;
+        : isNoShow
+          ? `Patient ${appt.patient.name} did not join the consultation within the window (marked NO_SHOW).`
+          : `Appointment with patient ${appt.patient.name} was cancelled. Reason: ${reason || appt.cancellationReason || 'Cancelled'}.`;
 
       await this.prisma.notification.create({
         data: {
@@ -554,11 +570,13 @@ export class WorkerEngine {
 
       await this.mailer.sendMail({
         to: appt.doctor.user.email,
-        subject: `MediBook: ${docTitle}`,
+        subject: `CuraBridge: ${docTitle}`,
         text: docBody,
         html: isExpired
           ? `<p>Unpaid reservation by patient <strong>${safePatientName}</strong> expired and the slot was released.</p><p><strong>Booking Reference:</strong> ${safeBookingRef}</p>`
-          : `<p>Appointment with patient <strong>${safePatientName}</strong> was cancelled.</p><p><strong>Reason:</strong> ${safeReason}</p><p><strong>Booking Reference:</strong> ${safeBookingRef}</p>`,
+          : isNoShow
+            ? `<p>Patient <strong>${safePatientName}</strong> did not join in time (marked <strong>NO_SHOW</strong>).</p><p><strong>Booking Reference:</strong> ${safeBookingRef}</p>`
+            : `<p>Appointment with patient <strong>${safePatientName}</strong> was cancelled.</p><p><strong>Reason:</strong> ${safeReason}</p><p><strong>Booking Reference:</strong> ${safeBookingRef}</p>`,
       });
     }
   }
