@@ -175,6 +175,14 @@ export async function fetchApi<T = any>(
 
 export const fetchWithAuth = fetchApi;
 
+export function markNotificationRead(id: string) {
+  return fetchApi(`/notifications/${encodeURIComponent(id)}/read`, { method: 'POST' });
+}
+
+export function markAllNotificationsRead() {
+  return fetchApi('/notifications/read-all', { method: 'POST' });
+}
+
 export function getIstDateOffset(offsetDays = 0): string {
   const target = new Date(Date.now() + offsetDays * 24 * 60 * 60 * 1000);
   return new Intl.DateTimeFormat('en-CA', {

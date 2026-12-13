@@ -3,6 +3,8 @@ import assert from 'node:assert';
 import {
   fetchApi,
   getCurrentUser,
+  markAllNotificationsRead,
+  markNotificationRead,
   refreshAccessToken,
   setCurrentUser,
 } from '../src/lib/api.ts';
@@ -135,6 +137,39 @@ describe('Web fetchApi & Single-flight token refresh', () => {
       const err401 = await refreshAccessToken();
       assert.strictEqual(err401, null);
       assert.strictEqual(getCurrentUser(), null);
+    } finally {
+      global.fetch = originalFetch;
+      setCurrentUser(null);
+    }
+  });
+
+  it('P1-3: marks notifications and mark-all read using POST instead of PATCH', async () => {
+    const originalFetch = global.fetch;
+    const calls: Array<{ url: string; method?: string }> = [];
+    try {
+      setCurrentUser({
+        id: 'u1',
+        name: 'Patient One',
+        email: 'p1@medibook.test',
+        role: 'PATIENT',
+        token: 'tok-123',
+      });
+      global.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push({ url: String(input), method: init?.method });
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }) as any;
+
+      await markNotificationRead('notif-42');
+      await markAllNotificationsRead();
+
+      assert.strictEqual(calls.length, 2);
+      assert.strictEqual(calls[0].method, 'POST');
+      assert.ok(calls[0].url.endsWith('/notifications/notif-42/read'));
+      assert.strictEqual(calls[1].method, 'POST');
+      assert.ok(calls[1].url.endsWith('/notifications/read-all'));
     } finally {
       global.fetch = originalFetch;
       setCurrentUser(null);

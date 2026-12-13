@@ -6,8 +6,9 @@ import { usePathname } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTheme } from 'next-themes';
 import { useI18n, type Locale } from '@/lib/i18n';
-import { fetchApi, formatIstTime } from '@/lib/api';
+import { fetchApi, formatIstTime, markNotificationRead, markAllNotificationsRead } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
+import { useToast } from '@/components/toast';
 import { BrandLogo } from '@/components/brand-logo';
 import { SearchCommandDialog } from '@/components/search-command-dialog';
 import {
@@ -32,6 +33,7 @@ export function Navbar() {
   const pathname = usePathname();
   const queryClient = useQueryClient();
   const { user, logout } = useAuth();
+  const toast = useToast();
   const { resolvedTheme, setTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
   const [isNotifOpen, setIsNotifOpen] = useState(false);
@@ -91,18 +93,22 @@ export function Navbar() {
   });
 
   const markReadMutation = useMutation({
-    mutationFn: (id: string) =>
-      fetchApi(`/notifications/${id}/read`, { method: 'PATCH' }),
+    mutationFn: (id: string) => markNotificationRead(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['my-notifications'] });
+    },
+    onError: (err: Error) => {
+      toast.error(err.message || 'Unable to mark notification as read');
     },
   });
 
   const markAllReadMutation = useMutation({
-    mutationFn: () =>
-      fetchApi('/notifications/read-all', { method: 'PATCH' }),
+    mutationFn: () => markAllNotificationsRead(),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['my-notifications'] });
+    },
+    onError: (err: Error) => {
+      toast.error(err.message || 'Unable to mark all notifications as read');
     },
   });
 
