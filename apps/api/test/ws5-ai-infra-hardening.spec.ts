@@ -9,7 +9,7 @@ import {
 } from './helpers/test-app';
 import { AiClientService } from '../src/modules/ai-gateway/services/ai-client.service';
 import { ChatService } from '../src/modules/consultation/services/chat.service';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 
 describe('WS5: AI Gateway Security, Circuit Breaker & Chat Attachment Verification (B4, B27, B28)', () => {
   let ctx: TestContext;
@@ -182,5 +182,40 @@ describe('WS5: AI Gateway Security, Circuit Breaker & Chat Attachment Verificati
       attachmentType: 'application/pdf',
     });
     expect(msg.attachmentUrl).toBe(unverifiedKey);
+  });
+
+  it('P2: summarizeNote rejects doctors who do not own the appointment', async () => {
+    const { user: docA, doctor: doctorA } = await seedVerifiedDoctor(ctx.prisma, {
+      email: 'doc-a-copilot@medibook.test',
+    });
+    const { user: docB } = await seedVerifiedDoctor(ctx.prisma, {
+      email: 'doc-b-copilot@medibook.test',
+    });
+    const patient = await seedPatient(ctx.prisma, 'patient-copilot');
+
+    const appt = await ctx.prisma.appointment.create({
+      data: {
+        bookingRef: `MB-P2COP-${Date.now().toString(36)}`,
+        doctorId: doctorA.id,
+        patientId: patient.id,
+        slotTime: new Date(),
+        status: 'COMPLETED',
+        consultationMode: 'VIDEO',
+      },
+    });
+
+    const aiClient = ctx.app.get(AiClientService);
+    await expect(
+      aiClient.summarizeNote(appt.id, docB.id, 'Patient', [
+        { sender: 'patient', content: 'Spoofed message' },
+      ]),
+    ).rejects.toThrow(ForbiddenException);
+
+    // Assigned doctor passes authorization cleanly (fallback draft returned if AI server not running)
+    const note = await aiClient.summarizeNote(appt.id, docA.id, 'Patient', [
+      { sender: 'patient', content: 'Mild cough for 2 days' },
+    ]);
+    expect(note.appointmentId).toBe(appt.id);
+    expect(note.soapNote.watermark).toContain('DRAFT');
   });
 });

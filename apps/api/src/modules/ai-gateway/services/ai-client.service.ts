@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { ForbiddenException, Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { PrismaService } from '../../platform/database/prisma.service';
 
 export interface TriageResult {
   isEmergency: boolean;
@@ -49,7 +50,9 @@ export class AiClientService {
   private defaultTimeoutMs = 3000;
   private circuitOpenMs = 15000;
 
-  constructor() {
+  constructor(
+    @Optional() @Inject(PrismaService) private readonly prisma?: PrismaService,
+  ) {
     this.baseUrl = process.env.AI_SERVICE_URL || 'http://localhost:8000';
   }
 
@@ -172,15 +175,50 @@ export class AiClientService {
   }
 
   /**
-   * Doctor Copilot Clinical Note Summarization
+   * Doctor Copilot Clinical Note Summarization.
+   * Authorizes against the persisted appointment row and prioritizes server-stored messages.
    */
   async summarizeNote(
     appointmentId: string,
-    doctorId: string,
+    doctorUserId: string,
     _patientName: string,
     messages: Array<{ sender: string; content: string }>,
   ): Promise<CopilotNoteResult> {
-    const redactedMessages = messages.map((m) => ({
+    let sourceMessages = messages;
+
+    if (this.prisma) {
+      const appointment = await this.prisma.appointment.findUnique({
+        where: { id: appointmentId },
+        include: {
+          doctor: { select: { userId: true } },
+          messages: {
+            orderBy: { createdAt: 'asc' },
+            take: 50,
+            select: {
+              content: true,
+              sender: { select: { role: true } },
+            },
+          },
+        },
+      });
+
+      if (!appointment) {
+        throw new NotFoundException('Appointment not found');
+      }
+      if (appointment.doctor.userId !== doctorUserId) {
+        throw new ForbiddenException(
+          'Only the assigned doctor may draft clinical notes for this appointment',
+        );
+      }
+      if (appointment.messages.length > 0) {
+        sourceMessages = appointment.messages.map((m) => ({
+          sender: m.sender.role.toLowerCase(),
+          content: m.content,
+        }));
+      }
+    }
+
+    const redactedMessages = sourceMessages.map((m) => ({
       sender: m.sender,
       content: this.redactPii(m.content),
     }));
@@ -191,7 +229,7 @@ export class AiClientService {
         headers: this.buildInternalHeaders({ 'x-caller-role': 'DOCTOR' }),
         body: JSON.stringify({
           appointment_id: appointmentId,
-          doctor_id: doctorId,
+          doctor_id: doctorUserId,
           patient_name: 'Patient',
           messages: redactedMessages,
         }),

@@ -1136,9 +1136,23 @@ export class PaymentService {
     }
 
     if (!isAdmin) {
+      const needsCheckoutOrderId =
+        payment.status === 'INITIATED' || payment.status === 'PENDING';
+      const {
+        ledgers: _ledgers,
+        providerPaymentId: _providerPaymentId,
+        idempotencyKey: _idempotencyKey,
+        providerOrderId,
+        refunds,
+        ...safePayment
+      } = payment;
       return {
-        ...payment,
-        ledgers: undefined,
+        ...safePayment,
+        ...(needsCheckoutOrderId ? { providerOrderId } : {}),
+        refunds: refunds.map(
+          ({ providerRefundId: _providerRefundId, lastError: _lastError, ...safeRefund }) =>
+            safeRefund,
+        ),
       };
     }
 

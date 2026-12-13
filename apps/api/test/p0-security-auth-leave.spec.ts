@@ -311,6 +311,7 @@ describe('P0 Security: Registration Privilege Escalation & RBAC', () => {
         appointmentId: appt.id,
         provider: 'FAKE',
         providerOrderId: `ord_${randomUUID().slice(0, 8)}`,
+        providerPaymentId: `pay_${randomUUID().slice(0, 8)}`,
         amountPaise: 50000,
         status: 'CAPTURED',
         idempotencyKey: randomUUID(),
@@ -323,7 +324,11 @@ describe('P0 Security: Registration Privilege Escalation & RBAC', () => {
       headers: { authorization: `Bearer ${signJwtForUser(patient)}` },
     });
     expect(patientPayRes.statusCode).toBe(200);
-    expect(patientPayRes.json().ledgers).toBeUndefined();
+    const patientPayload = patientPayRes.json();
+    expect(patientPayload.ledgers).toBeUndefined();
+    expect(patientPayload.providerPaymentId).toBeUndefined();
+    expect(patientPayload.providerOrderId).toBeUndefined();
+    expect(patientPayload.idempotencyKey).toBeUndefined();
 
     const adminPayRes = await ctx.app.inject({
       method: 'GET',
@@ -331,6 +336,8 @@ describe('P0 Security: Registration Privilege Escalation & RBAC', () => {
       headers: { authorization: `Bearer ${signJwtForUser(admin)}` },
     });
     expect(adminPayRes.statusCode).toBe(200);
-    expect(Array.isArray(adminPayRes.json().ledgers)).toBe(true);
+    const adminPayload = adminPayRes.json();
+    expect(Array.isArray(adminPayload.ledgers)).toBe(true);
+    expect(adminPayload.providerPaymentId).toBeDefined();
   });
 });

@@ -45,4 +45,38 @@ describe('Prometheus /metrics Endpoint (Real HTTP)', () => {
     expect(metricsRes.body).toContain('path="unmatched_route"');
     expect(metricsRes.body).not.toContain('/some/random/unmapped/path');
   });
+
+  it('P2: blocks public external IPs and enforces METRICS_TOKEN when configured', async () => {
+    const extRes = await ctx.app.inject({
+      method: 'GET',
+      url: '/metrics',
+      remoteAddress: '203.0.113.42',
+    });
+    expect(extRes.statusCode).toBe(403);
+
+    const prevToken = process.env.METRICS_TOKEN;
+    process.env.METRICS_TOKEN = 'super-secret-prometheus-scrape-token';
+    try {
+      const noTokenRes = await ctx.app.inject({
+        method: 'GET',
+        url: '/metrics',
+        remoteAddress: '127.0.0.1',
+      });
+      expect(noTokenRes.statusCode).toBe(403);
+
+      const validRes = await ctx.app.inject({
+        method: 'GET',
+        url: '/metrics',
+        remoteAddress: '203.0.113.42',
+        headers: { authorization: 'Bearer super-secret-prometheus-scrape-token' },
+      });
+      expect(validRes.statusCode).toBe(200);
+    } finally {
+      if (prevToken === undefined) {
+        delete process.env.METRICS_TOKEN;
+      } else {
+        process.env.METRICS_TOKEN = prevToken;
+      }
+    }
+  });
 });

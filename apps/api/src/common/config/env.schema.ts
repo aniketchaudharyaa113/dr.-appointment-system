@@ -76,6 +76,10 @@ export const EnvSchema = z
       z.string().url().optional(),
     ),
     ELASTICSEARCH_INDEX_PREFIX: z.string().default('curabridge'),
+    METRICS_TOKEN: z.preprocess(
+      (val) => (typeof val === 'string' && val.trim() === '' ? undefined : val),
+      z.string().min(8).optional(),
+    ),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === 'production') {

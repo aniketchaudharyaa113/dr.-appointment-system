@@ -231,6 +231,7 @@ services:
     environment:
       PORT: 3000
       NODE_ENV: production
+      API_INTERNAL_ORIGIN: http://api-1:4000
     ports:
       - "127.0.0.1:3000:3000"
     depends_on:
