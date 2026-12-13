@@ -382,6 +382,44 @@ describe('Workstream 1: Payments Integrity (B1, B6, B7, B11, B12, B13)', () => {
     expect(replayOriginalKey.json().paymentId).toBe(first.json().paymentId);
   });
 
+  it('P0-6: recovers checkout stuck on PENDING + pending_* order id by calling createOrder again', async () => {
+    const a1 = await seedAppointment({ feePaise: 65000 });
+    const crashKey = randomUUID();
+
+    // Simulate a crash right after DB reservation with PENDING + pending_* order id
+    const stuckPayment = await ctx.prisma.payment.create({
+      data: {
+        appointmentId: a1.appt.id,
+        provider: 'FAKE',
+        providerOrderId: `pending_${randomUUID().slice(0, 12)}`,
+        amountPaise: 65000,
+        currency: 'INR',
+        status: 'PENDING',
+        idempotencyKey: crashKey,
+      },
+    });
+    await ctx.prisma.checkoutIdempotencyKey.create({
+      data: {
+        idempotencyKey: crashKey,
+        appointmentId: a1.appt.id,
+        paymentId: stuckPayment.id,
+      },
+    });
+
+    // Retrying with same or new idempotencyKey must NOT return pending_* id; must mint real providerOrderId
+    const recoveredRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/payments/checkout',
+      headers: { authorization: `Bearer ${a1.token}` },
+      payload: { appointmentId: a1.appt.id, idempotencyKey: crashKey },
+    });
+    expect(recoveredRes.statusCode).toBe(201);
+    const recovered = recoveredRes.json();
+    expect(recovered.paymentId).toBe(stuckPayment.id);
+    expect(recovered.status).toBe('INITIATED');
+    expect(recovered.providerOrderId).not.toMatch(/^pending_/);
+  });
+
   it('B13: refundPayment emits AppointmentSlotFreed & AppointmentCancelled, clears cache:next_slot, and closes ConsultationSession', async () => {
     const { doctor, appt, token } = await seedAppointment({ status: 'CONFIRMED', hoursAhead: 48, feePaise: 90000 });
     const payment = await ctx.prisma.payment.create({

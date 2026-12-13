@@ -129,7 +129,10 @@ export class PaymentService {
         if (liveCachedPayment.appointment.patientId !== patientId) {
           throw new ForbiddenException('Unauthorized payment access');
         }
-        if (!liveCachedPayment.providerOrderId.startsWith('pending_')) {
+        if (
+          liveCachedPayment.status !== 'PENDING' &&
+          !liveCachedPayment.providerOrderId.startsWith('pending_')
+        ) {
           return this.serializePayment(liveCachedPayment);
         }
       }
@@ -140,7 +143,11 @@ export class PaymentService {
       appointmentId,
       idempotencyKey,
     );
-    if (existingByKey && !existingByKey.providerOrderId.startsWith('pending_')) {
+    if (
+      existingByKey &&
+      existingByKey.status !== 'PENDING' &&
+      !existingByKey.providerOrderId.startsWith('pending_')
+    ) {
       await this.redis.setIdempotency(
         redisIdemKey,
         { paymentId: existingByKey.id, appointmentId },
@@ -206,7 +213,10 @@ export class PaymentService {
           if (currentPay.status === 'CAPTURED') {
             throw new ConflictException('Appointment is already paid and captured');
           }
-          if (currentPay.status === 'INITIATED' || currentPay.status === 'PENDING') {
+          if (
+            currentPay.status === 'INITIATED' &&
+            !currentPay.provider_order_id.startsWith('pending_')
+          ) {
             // Bind new key to active payment row cleanly if absent
             await tx.checkoutIdempotencyKey.upsert({
               where: { idempotencyKey },
@@ -230,8 +240,10 @@ export class PaymentService {
             };
           }
 
-          // FAILED payment reset: preserve original Payment.idempotencyKey & reserve pending order state
-          const pendingOrderId = `pending_${crypto.randomUUID().slice(0, 20)}`;
+          // Recover stuck PENDING/pending_* row or reset FAILED payment cleanly without returning pending_* id
+          const pendingOrderId = currentPay.provider_order_id.startsWith('pending_')
+            ? currentPay.provider_order_id
+            : `pending_${crypto.randomUUID().slice(0, 20)}`;
           await tx.payment.update({
             where: { id: currentPay.id },
             data: {
@@ -292,13 +304,20 @@ export class PaymentService {
       });
     } catch (err: any) {
       if (err?.code === 'P2002') {
-        const raced = await this.resolveExistingCheckoutByKey(
-          patientId,
-          appointmentId,
-          idempotencyKey,
-        );
-        if (raced) {
-          return this.serializePayment(raced);
+        for (let attempt = 0; attempt < 10; attempt++) {
+          const raced = await this.resolveExistingCheckoutByKey(
+            patientId,
+            appointmentId,
+            idempotencyKey,
+          );
+          if (
+            raced &&
+            raced.status === 'INITIATED' &&
+            !raced.providerOrderId.startsWith('pending_')
+          ) {
+            return this.serializePayment(raced);
+          }
+          await new Promise((r) => setTimeout(r, 50));
         }
         throw new ConflictException('Concurrent checkout request in progress');
       }

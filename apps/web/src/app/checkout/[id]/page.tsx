@@ -215,7 +215,11 @@ export default function CheckoutPage() {
       return;
     }
 
-    if (appt.payment && (appt.payment.status === 'INITIATED' || appt.payment.status === 'PENDING')) {
+    if (
+      appt.payment &&
+      appt.payment.status === 'INITIATED' &&
+      !appt.payment.providerOrderId.startsWith('pending_')
+    ) {
       setPaymentOrder({
         paymentId: appt.payment.id,
         providerOrderId: appt.payment.providerOrderId,
