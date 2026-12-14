@@ -144,6 +144,39 @@ jobs:
     name: Full-Stack Docker Compose & Playwright E2E
     runs-on: ubuntu-latest
     needs: [lint-typecheck-build]
+    env:
+      # Job-level Compose env so Boot, Wait, Seed, Logs, and Tear-down all see required vars
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ci_pg_strong_password_2026
+      POSTGRES_DB: medibook
+      NODE_ENV: test
+      ENABLE_DEV_ENDPOINTS: "true"
+      CLINIC_TIMEZONE: Asia/Kolkata
+      JWT_SECRET: ci_strong_jwt_secret_key_for_github_actions_e2e_2026
+      COOKIE_SECRET: ci_strong_cookie_secret_key_for_e2e_2026
+      CORS_ORIGIN: http://localhost,http://127.0.0.1,http://localhost:3000
+      # Use FAKE provider so the E2E simulate-payment button is available
+      # and so API + worker boot without real Razorpay credentials
+      PAYMENT_PROVIDER: FAKE
+      PAYMENT_WEBHOOK_SECRET: ci_fake_webhook_secret_key_e2e_2026abcd
+      RAZORPAY_KEY_ID: ""
+      RAZORPAY_KEY_SECRET: ""
+      RAZORPAY_WEBHOOK_SECRET: ci_fake_rzp_webhook_secret_e2e_2026abcd
+      LIVEKIT_API_KEY: ci_livekit_key_2026
+      LIVEKIT_API_SECRET: ci_livekit_secret_key_for_e2e_32_chars_2026
+      LIVEKIT_URL: ws://localhost:7880
+      MINIO_ACCESS_KEY: ci_minio_access_2026
+      MINIO_SECRET_KEY: ci_minio_secret_2026
+      MINIO_BUCKET: medibook-records
+      MINIO_PUBLIC_URL: http://localhost:9000
+      AI_INTERNAL_TOKEN: ci_ai_internal_token_for_e2e_2026
+      LLM_PROVIDER: mock
+      ELASTICSEARCH_URL: ""
+      ELASTICSEARCH_INDEX_PREFIX: curabridge
+      # Allow E2E demo login panel + payment/trip simulators
+      NEXT_PUBLIC_ENABLE_PAYMENT_SIMULATOR: "true"
+      NEXT_PUBLIC_SHOW_DEMO_LOGINS: "true"
+      PLAYWRIGHT_BASE_URL: http://localhost
     steps:
       - uses: actions/checkout@v4
 
@@ -175,60 +208,36 @@ jobs:
         continue-on-error: true
 
       - name: Boot full-stack Docker Compose (FAKE payment for E2E)
-        env:
-          NODE_ENV: test
-          ENABLE_DEV_ENDPOINTS: "true"
-          POSTGRES_PASSWORD: ci_pg_strong_password_2026
-          JWT_SECRET: ci_strong_jwt_secret_key_for_github_actions_e2e_2026
-          COOKIE_SECRET: ci_strong_cookie_secret_key_for_e2e_2026
-          # Use FAKE provider so the E2E simulate-payment button is available
-          # and so API boots without real Razorpay credentials
-          PAYMENT_PROVIDER: FAKE
-          PAYMENT_WEBHOOK_SECRET: ci_fake_webhook_secret_key_e2e_2026abcd
-          RAZORPAY_KEY_ID: ""
-          RAZORPAY_KEY_SECRET: ""
-          RAZORPAY_WEBHOOK_SECRET: ci_fake_rzp_webhook_secret_e2e_2026abcd
-          LIVEKIT_API_KEY: ci_livekit_key_2026
-          LIVEKIT_API_SECRET: ci_livekit_secret_key_for_e2e_32_chars_2026
-          MINIO_ACCESS_KEY: ci_minio_access_2026
-          MINIO_SECRET_KEY: ci_minio_secret_2026
-          AI_INTERNAL_TOKEN: ci_ai_internal_token_for_e2e_2026
-          # Allow E2E simulate button (FAKE provider)
-          NEXT_PUBLIC_ENABLE_PAYMENT_SIMULATOR: "true"
-          NEXT_PUBLIC_SHOW_DEMO_LOGINS: "true"
         run: docker compose up -d --build postgres redis minio mailpit livekit api-1 api-2 worker web nginx
 
-      - name: Wait for API to be ready (up to 3 minutes)
+      - name: Wait for API and web via Nginx to be ready (up to 3 minutes)
         run: |
-          echo "Waiting for API health endpoint..."
-          for i in $(seq 1 90); do
-            if curl -sf http://localhost/api/health/ready > /dev/null 2>&1; then
-              echo "✅ API is ready after ${i} attempts"
-              break
+          echo "Waiting for API and web endpoints behind Nginx..."
+          for i in $(seq 1 60); do
+            if curl -sf --noproxy '*' http://localhost/api/health/ready > /dev/null 2>&1 && curl -sf --noproxy '*' http://localhost/ > /dev/null 2>&1; then
+              echo "✅ API and web are ready after ${i} attempts"
+              exit 0
             fi
-            if [ "$i" -eq 90 ]; then
-              echo "❌ API did not become ready in time"
-              docker compose logs api-1 --tail=50
-              docker compose logs nginx --tail=20
-              exit 1
-            fi
-            sleep 2
+            sleep 3
           done
+          echo "❌ Stack did not become ready in time"
+          docker compose logs api-1 --tail=50
+          docker compose logs web --tail=30
+          docker compose logs nginx --tail=20
+          exit 1
 
       - name: Seed database inside API container
         run: |
-          docker compose exec -T api-1 sh -c 'cd /app && NODE_ENV=development npx -y tsx@4.19.3 apps/api/prisma/seed.ts' || \
-          docker compose exec -T api-1 sh -c 'cd apps/api && npx -y tsx@4.19.3 prisma/seed.ts'
+          docker compose exec -T api-1 sh -c 'cd /app/apps/api && NODE_ENV=test /app/node_modules/.pnpm/node_modules/.bin/tsx prisma/seed.ts'
 
       - name: Run Playwright E2E tests
-        env:
-          PLAYWRIGHT_BASE_URL: http://localhost
         run: npx playwright test e2e/patient-flow.spec.ts e2e/emergency-flow.spec.ts e2e/accessibility.spec.ts
 
       - name: Show compose logs on failure
         if: failure()
         run: |
           docker compose logs api-1 --tail=100
+          docker compose logs worker --tail=50
           docker compose logs web --tail=50
           docker compose logs nginx --tail=50
 
