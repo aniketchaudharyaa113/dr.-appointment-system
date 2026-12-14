@@ -37,6 +37,17 @@ export function AiDrawer() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen]);
+
   const handleSend = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!input.trim() || loading) return;
@@ -172,29 +183,30 @@ export function AiDrawer() {
       {isOpen && (
         <div
           role="dialog"
+          aria-modal="true"
           aria-label="CuraBridge Clinical AI Assistant"
           className="fixed inset-y-0 right-0 z-50 w-full sm:w-[440px] bg-white/95 dark:bg-[#0b1220]/95 backdrop-blur-xl shadow-2xl border-l border-slate-200 dark:border-slate-800 flex flex-col animate-slide-left-fade"
         >
           {/* Header */}
           <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/80 dark:bg-slate-900/60">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-teal-600 text-white flex items-center justify-center shadow-sm">
+              <div className="w-10 h-10 rounded-xl bg-[#14533C] text-white flex items-center justify-center shadow-sm">
                 <Bot className="w-5 h-5" aria-hidden="true" />
               </div>
               <div>
-                <h3 className="font-display font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                <h3 className="font-display font-bold text-sm text-[#132238] dark:text-white flex items-center gap-2">
                   Clinical AI Assistant
-                  <span className="text-[10px] uppercase font-bold bg-teal-100 dark:bg-teal-950 text-teal-700 dark:text-teal-300 px-2 py-0.5 rounded-full">
+                  <span className="text-[10px] uppercase font-bold bg-emerald-100 dark:bg-emerald-950 text-[#14533C] dark:text-emerald-300 px-2 py-0.5 rounded-full">
                     RAG Active
                   </span>
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">Non-diagnostic safety triage &amp; booking</p>
+                <p className="text-xs text-slate-600 dark:text-slate-400">Non-diagnostic safety triage &amp; booking</p>
               </div>
             </div>
             <button
               type="button"
               onClick={() => setIsOpen(false)}
-              className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center p-2 rounded-xl text-slate-500 hover:text-[#132238] dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
               aria-label="Close Assistant"
             >
               <X className="w-5 h-5" />
@@ -237,19 +249,19 @@ export function AiDrawer() {
                   <div
                     className={`max-w-[85%] rounded-2xl px-4 py-3 leading-relaxed text-sm ${
                       msg.sender === 'user'
-                        ? 'bg-teal-600 text-white rounded-br-sm shadow-sm'
-                        : 'bg-slate-100 dark:bg-slate-900 text-slate-800 dark:text-slate-200 rounded-bl-sm border border-slate-200/70 dark:border-slate-800'
+                        ? 'bg-[#14533C] text-white rounded-br-sm shadow-sm'
+                        : 'bg-slate-100 dark:bg-slate-900 text-[#132238] dark:text-slate-200 rounded-bl-sm border border-slate-200/70 dark:border-slate-800'
                     }`}
                   >
                     <p className="whitespace-pre-wrap">{msg.content}</p>
 
                     {msg.citations && msg.citations.length > 0 && (
                       <div className="mt-2.5 pt-2 border-t border-slate-200/70 dark:border-slate-800 flex flex-wrap gap-1.5">
-                        <span className="text-[11px] text-slate-400 font-medium mr-1">Sources:</span>
+                        <span className="text-[11px] text-slate-500 font-medium mr-1">Sources:</span>
                         {msg.citations.map((cite, i) => (
                           <span
                             key={i}
-                            className="text-[11px] bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 px-2 py-0.5 rounded-md"
+                            className="text-[11px] bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded-md"
                           >
                             [{i + 1}] {cite}
                           </span>
@@ -262,7 +274,7 @@ export function AiDrawer() {
                         <Link
                           href={msg.suggestedAction.href}
                           onClick={() => setIsOpen(false)}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-50 dark:bg-teal-950 text-teal-700 dark:text-teal-300 text-xs font-semibold hover:bg-teal-100 dark:hover:bg-teal-900 transition-colors border border-teal-200 dark:border-teal-800"
+                          className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950 text-[#14533C] dark:text-emerald-300 text-xs font-semibold hover:bg-emerald-100 dark:hover:bg-emerald-900 transition-colors border border-emerald-200 dark:border-emerald-800"
                         >
                           <Stethoscope className="w-3.5 h-3.5" aria-hidden="true" />
                           {msg.suggestedAction.label}
@@ -276,8 +288,8 @@ export function AiDrawer() {
             ))}
 
             {loading && (
-              <div className="flex items-center gap-2 text-slate-400 text-xs italic p-2">
-                <Sparkles className="w-4 h-4 animate-spin text-teal-500" aria-hidden="true" />
+              <div className="flex items-center gap-2 text-slate-500 text-xs italic p-2">
+                <Sparkles className="w-4 h-4 animate-spin text-[#14533C] dark:text-emerald-400" aria-hidden="true" />
                 Analyzing clinical protocols &amp; guidelines...
               </div>
             )}
@@ -289,7 +301,7 @@ export function AiDrawer() {
             <button
               type="button"
               onClick={() => setInput('I have had high fever and headache for 2 days.')}
-              className="whitespace-nowrap px-3 py-1.5 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-teal-400 hover:text-teal-700 dark:hover:text-teal-300 transition-colors"
+              className="whitespace-nowrap px-3 py-1.5 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-[#14533C] hover:text-[#14533C] dark:hover:text-emerald-300 transition-colors"
             >
               Fever &amp; Headache
             </button>
@@ -303,7 +315,7 @@ export function AiDrawer() {
             <button
               type="button"
               onClick={() => setInput('Need a dermatologist for skin allergy in Kolkata')}
-              className="whitespace-nowrap px-3 py-1.5 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-teal-400 hover:text-teal-700 dark:hover:text-teal-300 transition-colors"
+              className="whitespace-nowrap px-3 py-1.5 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-[#14533C] hover:text-[#14533C] dark:hover:text-emerald-300 transition-colors"
             >
               Find Dermatologist
             </button>
@@ -311,17 +323,21 @@ export function AiDrawer() {
 
           {/* Input Form */}
           <form onSubmit={handleSend} className="p-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 flex items-center gap-2">
+            <label htmlFor="ai-drawer-input" className="visually-hidden">
+              Ask CuraBridge Clinical Assistant
+            </label>
             <input
+              id="ai-drawer-input"
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="Ask symptoms, doctors, or emergency rules..."
-              className="flex-1 bg-slate-100 dark:bg-slate-900 border border-transparent focus:border-teal-500 rounded-xl px-4 py-2.5 text-sm text-slate-800 dark:text-slate-200 placeholder-slate-400 focus:outline-none"
+              className="flex-1 min-h-[44px] bg-slate-100 dark:bg-slate-900 border border-transparent focus:border-[#198754] rounded-xl px-4 py-2.5 text-sm text-[#132238] dark:text-slate-200 placeholder-slate-500 focus:outline-none"
             />
             <button
               type="submit"
               disabled={!input.trim() || loading}
-              className="p-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white disabled:opacity-40 transition-colors"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center p-3 rounded-xl bg-[#14533C] hover:bg-[#0F3F2D] text-white disabled:opacity-40 transition-colors"
               aria-label="Send clinical query"
             >
               <Send className="w-4 h-4" />

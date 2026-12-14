@@ -19,7 +19,7 @@ export default function GlobalError({
           </p>
           <button
             onClick={() => reset()}
-            className="w-full py-2.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold text-sm transition-colors"
+            className="min-h-[44px] w-full py-2.5 px-4 rounded-xl bg-[#14533C] hover:bg-[#0F3F2D] text-white font-semibold text-sm transition-colors"
           >
             Reload Application
           </button>

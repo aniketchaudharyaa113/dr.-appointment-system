@@ -39,7 +39,7 @@ export default function ErrorBoundary({
           <button
             type="button"
             onClick={() => reset()}
-            className="w-full py-3 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2"
+            className="min-h-[44px] w-full py-3 px-4 rounded-xl bg-[#14533C] hover:bg-[#0F3F2D] text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2"
           >
             <RefreshCw className="w-4 h-4" /> Try Again
           </button>

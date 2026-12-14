@@ -6,12 +6,12 @@ export default function NotFound() {
   return (
     <div className="min-h-[70vh] flex items-center justify-center px-4 py-16">
       <div className="max-w-md w-full text-center space-y-6 p-8 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl">
-        <div className="w-16 h-16 mx-auto rounded-2xl bg-teal-50 dark:bg-teal-950/60 text-teal-600 dark:text-teal-400 flex items-center justify-center">
+        <div className="w-16 h-16 mx-auto rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-[#14533C] dark:text-emerald-400 flex items-center justify-center">
           <Stethoscope className="w-8 h-8" />
         </div>
 
         <div className="space-y-2">
-          <span className="text-xs font-mono font-bold tracking-wider text-teal-600 dark:text-teal-400 uppercase">
+          <span className="text-xs font-mono font-bold tracking-wider text-[#14533C] dark:text-emerald-400 uppercase">
             Error 404
           </span>
           <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white">
@@ -25,7 +25,7 @@ export default function NotFound() {
         <div className="flex flex-col gap-2 pt-2">
           <Link
             href="/"
-            className="w-full py-3 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2"
+            className="min-h-[44px] w-full py-3 px-4 rounded-xl bg-[#14533C] hover:bg-[#0F3F2D] text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2"
           >
             <Home className="w-4 h-4" /> Back to Homepage
           </Link>
