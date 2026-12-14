@@ -6,8 +6,8 @@ test.describe('Emergency SOS & Real Ambulance Dispatch E2E Flow', () => {
   }) => {
     // 1. Public view works immediately (hotlines + hospitals from /api/ambulance/emergency + Leaflet map)
     await page.goto('/emergency');
-    await expect(page.locator('h1')).toContainText('Emergency SOS');
-    await expect(page.locator('text=Call 112')).toBeVisible();
+    await expect(page.locator('h1')).toContainText('Emergency Medical Service');
+    await expect(page.locator('text=Call National Emergency 112')).toBeVisible();
     await expect(page.locator('text=SSKM Government Hospital')).toBeVisible();
     await expect(page.getByTestId('emergency-leaflet-map')).toBeVisible();
 
@@ -18,7 +18,7 @@ test.describe('Emergency SOS & Real Ambulance Dispatch E2E Flow', () => {
 
     // 3. Dispatch real ambulance request via UI -> API -> Postgres + Redis
     await page.goto('/emergency');
-    const requestBtn = page.locator('button:has-text("Request Emergency Ambulance")');
+    const requestBtn = page.locator('button:has-text("Request Ambulance Now")');
     const statusBadge = page.getByTestId('ambulance-status-badge');
 
     await Promise.race([
@@ -34,11 +34,11 @@ test.describe('Emergency SOS & Real Ambulance Dispatch E2E Flow', () => {
     // 4. Trigger real driver simulator telemetry and watch live arrival updates over Socket.IO
     await page.click('button:has-text("Simulate Live Driver Telemetry (Dev)")');
     await expect(page.getByTestId('ambulance-status-badge')).toContainText(
-      /EN_ROUTE|ARRIVED/,
+      /En Route|Arrived/i,
       { timeout: 10000 },
     );
     await expect(page.getByTestId('ambulance-status-badge')).toContainText(
-      'ARRIVED',
+      /Arrived/i,
       { timeout: 15000 },
     );
 

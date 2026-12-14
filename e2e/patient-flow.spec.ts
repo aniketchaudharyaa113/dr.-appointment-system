@@ -35,12 +35,12 @@ test.describe('Patient Booking & Payment E2E Journey (Real API + DB + Redis + Si
 
     // 7. Booking confirmation page loaded from real DB
     await expect(page).toHaveURL(/\/appointments\/[0-9a-f-]+\/confirmed/);
-    await expect(page.locator('text=Payment Verified & Appointment Confirmed')).toBeVisible();
+    await expect(page.locator("text=You're All Set for Consultation!")).toBeVisible();
     await expect(page.locator('text=/MB-\\d{8}-\\d{3}/')).toBeVisible();
 
     // 8. Navigate to My Appointments and verify confirmed appointment appears
     await page.click('a:has-text("My Appointments")');
     await expect(page).toHaveURL(/\/appointments$/);
-    await expect(page.getByText('CONFIRMED', { exact: true }).first()).toBeVisible();
+    await expect(page.locator('span:text-is("Confirmed")').first()).toBeVisible();
   });
 });
