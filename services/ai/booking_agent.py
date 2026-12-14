@@ -177,15 +177,35 @@ class RealBookingAgent:
                 doc_name_display = selected_doc.get("user", {}).get("name") or selected_doc.get("name") or "Doctor"
                 fee_inr = round(int(selected_doc.get("consultationFeePaise", 80000)) / 100)
 
-                # Explicit slot time requested -> verify exact match before calling POST /appointments/hold
-                time_match = re.search(r"\b(\d{1,2}:\d{2})\b", message)
+                # Parse both 24h (14:30) and 12h (2:30 PM, 10 am) IST clock times cleanly
+                time_match = re.search(
+                    r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b|\b(\d{1,2}):(\d{2})\b",
+                    msg_lower,
+                )
+                req_hhmm: Optional[str] = None
+                if time_match:
+                    if time_match.group(3):
+                        hour = int(time_match.group(1))
+                        minute = int(time_match.group(2) or 0)
+                        meridiem = time_match.group(3)
+                        if 1 <= hour <= 12 and 0 <= minute < 60:
+                            if meridiem == "pm" and hour != 12:
+                                hour += 12
+                            elif meridiem == "am" and hour == 12:
+                                hour = 0
+                            req_hhmm = f"{hour:02d}:{minute:02d}"
+                    else:
+                        hour = int(time_match.group(4))
+                        minute = int(time_match.group(5))
+                        if 0 <= hour <= 23 and 0 <= minute < 60:
+                            req_hhmm = f"{hour:02d}:{minute:02d}"
+
                 top_times = ", ".join(
                     str(s.get("displayTime") or s.get("slotTime", ""))[:5]
                     for s in slots[:4]
                 ) or "check doctor schedule"
 
-                if time_match and intent == "book_or_hold":
-                    req_hhmm = time_match.group(1).zfill(5)
+                if req_hhmm and intent == "book_or_hold":
                     matching_slot = next(
                         (
                             s for s in slots
@@ -249,6 +269,33 @@ class RealBookingAgent:
                                 "requires_confirmation": True,
                             },
                         }
+
+                    err_detail = "Unable to place a hold for this slot right now."
+                    try:
+                        err_json = hold_resp.json()
+                        if isinstance(err_json, dict) and err_json.get("message"):
+                            msg_val = err_json["message"]
+                            err_detail = ", ".join(msg_val) if isinstance(msg_val, list) else str(msg_val)
+                    except Exception:
+                        pass
+                    return {
+                        "handled": True,
+                        "reply": (
+                            f"Could not reserve `{req_hhmm}` IST with **{doc_name_display}**: {err_detail} "
+                            f"Available IST slots: {top_times}."
+                        ),
+                        "tool_call": {
+                            "tool": "search_doctors",
+                            "arguments": {
+                                "doctorId": selected_doc["id"],
+                                "doctorName": doc_name_display,
+                                "specialty": selected_doc.get("specialty"),
+                                "date": target_date,
+                                "holdError": err_detail,
+                            },
+                            "requires_confirmation": True,
+                        },
+                    }
 
                 return {
                     "handled": True,

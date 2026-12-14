@@ -239,8 +239,12 @@ def test_booking_agent_without_clock_time_and_unavailable_time():
 
         def do_POST(self):
             captured_posts.append(self.path)
-            raw = json.dumps({"ok": True}).encode()
-            self.send_response(201)
+            if self.headers.get("Authorization") == "Bearer conflict.jwt":
+                raw = json.dumps({"message": "You already hold another slot"}).encode()
+                self.send_response(409)
+            else:
+                raw = json.dumps({"holdToken": "tok-pm-1430", "expiresInSeconds": 600}).encode()
+                self.send_response(201)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
@@ -282,6 +286,30 @@ def test_booking_agent_without_clock_time_and_unavailable_time():
         assert "unavailable" in d2["reply"].lower()
         assert "14:30" in d2["reply"]
         assert captured_posts == []
+
+        # 3. 12-hour PM notation ("2:30 PM") resolves to 14:30 IST and calls POST /appointments/hold
+        pm_res = client.post(
+            "/chat",
+            headers={"Authorization": "Bearer user.jwt", "X-Internal-Token": internal_token},
+            json={"message": "Hold slot 2:30 PM with Dr. Subhash Chandra tomorrow"},
+        )
+        assert pm_res.status_code == 200
+        d3 = pm_res.json()
+        assert d3["tool_call"]["tool"] == "hold_slot"
+        assert d3["tool_call"]["arguments"]["holdToken"] == "tok-pm-1430"
+        assert captured_posts == ["/api/appointments/hold"]
+
+        # 4. 409 Conflict from POST /appointments/hold surfaces reason cleanly instead of falling through
+        conflict_res = client.post(
+            "/chat",
+            headers={"Authorization": "Bearer conflict.jwt", "X-Internal-Token": internal_token},
+            json={"message": "Hold slot 14:30 with Dr. Subhash Chandra tomorrow"},
+        )
+        assert conflict_res.status_code == 200
+        d4 = conflict_res.json()
+        assert d4["tool_call"]["tool"] == "search_doctors"
+        assert "already hold another slot" in d4["reply"].lower()
+        assert d4["tool_call"]["arguments"].get("holdError") == "You already hold another slot"
     finally:
         server.shutdown()
         if old_api_url is not None:
