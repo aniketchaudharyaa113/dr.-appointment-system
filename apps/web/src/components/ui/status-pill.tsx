@@ -9,6 +9,7 @@ import {
   Ambulance,
   Navigation,
   ShieldCheck,
+  FlaskConical,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -29,7 +30,10 @@ type KnownStatus =
   | 'SCHEDULED'
   | 'WAITING'
   | 'LIVE'
-  | 'ENDED';
+  | 'ENDED'
+  | 'ORDERED'
+  | 'SAMPLE_COLLECTED'
+  | 'PROCESSING';
 
 const STATUS_META: Record<
   KnownStatus,
@@ -136,6 +140,24 @@ const STATUS_META: Record<
     classes:
       'bg-slate-100 dark:bg-slate-800 text-[#132238] dark:text-slate-200 border-slate-200 dark:border-slate-700',
     icon: ShieldCheck,
+  },
+  ORDERED: {
+    label: 'Ordered',
+    classes:
+      'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800/60',
+    icon: FlaskConical,
+  },
+  SAMPLE_COLLECTED: {
+    label: 'Sample Collected',
+    classes:
+      'bg-emerald-50 dark:bg-emerald-950/40 text-[#14533C] dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60',
+    icon: FlaskConical,
+  },
+  PROCESSING: {
+    label: 'Processing',
+    classes:
+      'bg-emerald-100 dark:bg-emerald-900/50 text-[#14533C] dark:text-emerald-200 border-emerald-300 dark:border-emerald-700',
+    icon: Clock,
   },
 };
 

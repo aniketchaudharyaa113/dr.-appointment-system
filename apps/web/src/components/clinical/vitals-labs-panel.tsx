@@ -4,6 +4,9 @@ import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Activity, FlaskConical, HeartPulse, Thermometer, Droplets, Plus } from 'lucide-react';
 import { fetchApi, formatIstTime } from '@/lib/api';
+import { Button } from '@/components/ui/button';
+import { StatusPill } from '@/components/ui/status-pill';
+import { ErrorRetryCard, PageSkeleton } from '@/components/ui/state-panels';
 
 interface VitalRecord {
   id: string;
@@ -47,7 +50,9 @@ export function VitalsLabsPanel({
   const [urgency, setUrgency] = useState<'ROUTINE' | 'URGENT' | 'STAT'>('ROUTINE');
   const [instructions, setInstructions] = useState('Morning sample preferred');
 
-  const [formError, setFormError] = useState<string | null>(null);
+  const [vitalsError, setVitalsError] = useState<string | null>(null);
+  const [labError, setLabError] = useState<string | null>(null);
+  const [resultDrafts, setResultDrafts] = useState<Record<string, string>>({});
 
   const vitalsQuery = useQuery({
     queryKey: ['consultation-vitals', appointmentId],
@@ -78,11 +83,11 @@ export function VitalsLabsPanel({
       });
     },
     onSuccess: () => {
-      setFormError(null);
+      setVitalsError(null);
       queryClient.invalidateQueries({ queryKey: ['consultation-vitals', appointmentId] });
     },
     onError: (err: Error) => {
-      setFormError(err.message);
+      setVitalsError(err.message);
     },
   });
 
@@ -98,11 +103,37 @@ export function VitalsLabsPanel({
         }),
       }),
     onSuccess: () => {
-      setFormError(null);
+      setLabError(null);
       queryClient.invalidateQueries({ queryKey: ['consultation-labs', appointmentId] });
     },
     onError: (err: Error) => {
-      setFormError(err.message);
+      setLabError(err.message);
+    },
+  });
+
+  const updateLabMutation = useMutation({
+    mutationFn: ({
+      orderId,
+      status,
+      results,
+    }: {
+      orderId: string;
+      status: 'SAMPLE_COLLECTED' | 'PROCESSING' | 'COMPLETED' | 'CANCELLED';
+      results?: string;
+    }) =>
+      fetchApi<LabOrderRecord>(`/lab-orders/${orderId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          status,
+          ...(results ? { results, resultNotes: results } : {}),
+        }),
+      }),
+    onSuccess: () => {
+      setLabError(null);
+      queryClient.invalidateQueries({ queryKey: ['consultation-labs', appointmentId] });
+    },
+    onError: (err: Error) => {
+      setLabError(err.message);
     },
   });
 
@@ -114,29 +145,36 @@ export function VitalsLabsPanel({
       <section className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-lg space-y-6">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-teal-50 dark:bg-teal-950 text-teal-600 dark:text-teal-400 flex items-center justify-center">
-              <HeartPulse className="w-5 h-5" />
+            <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950 text-[#14533C] dark:text-emerald-400 flex items-center justify-center">
+              <HeartPulse className="w-5 h-5" aria-hidden="true" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+              <h2 className="text-base font-bold text-[#132238] dark:text-white">
                 Patient Vitals Telemetry
               </h2>
-              <p className="text-xs text-slate-500">Live clinical readings synced to consultation</p>
+              <p className="text-xs text-slate-600 dark:text-slate-400">Live clinical readings synced to consultation</p>
             </div>
           </div>
           {latest && (
-            <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300">
+            <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950 text-[#14533C] dark:text-emerald-300">
               Latest: {formatIstTime(latest.recordedAt)}
             </span>
           )}
         </div>
 
         {/* Latest Vitals Bento */}
-        {latest ? (
+        {vitalsQuery.isLoading ? (
+          <PageSkeleton rows={1} label="Loading patient vitals..." />
+        ) : vitalsQuery.isError ? (
+          <ErrorRetryCard
+            message="Failed to load patient vitals for this consultation."
+            onRetry={() => vitalsQuery.refetch()}
+          />
+        ) : latest ? (
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 tabular-nums">
             <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/60 dark:border-slate-700/60">
-              <span className="text-[11px] text-slate-500 flex items-center gap-1">
-                <Activity className="w-3.5 h-3.5 text-rose-500" /> Blood Pressure
+              <span className="text-[11px] text-slate-600 dark:text-slate-400 flex items-center gap-1">
+                <Activity className="w-3.5 h-3.5 text-rose-500" aria-hidden="true" /> Blood Pressure
               </span>
               <p className="text-lg font-bold mt-1">
                 {latest.systolicBp ?? '--'}/{latest.diastolicBp ?? '--'}{' '}
@@ -144,8 +182,8 @@ export function VitalsLabsPanel({
               </p>
             </div>
             <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/60 dark:border-slate-700/60">
-              <span className="text-[11px] text-slate-500 flex items-center gap-1">
-                <HeartPulse className="w-3.5 h-3.5 text-teal-500" /> Heart Rate
+              <span className="text-[11px] text-slate-600 dark:text-slate-400 flex items-center gap-1">
+                <HeartPulse className="w-3.5 h-3.5 text-[#14533C] dark:text-emerald-400" aria-hidden="true" /> Heart Rate
               </span>
               <p className="text-lg font-bold mt-1">
                 {latest.heartRate ?? '--'}{' '}
@@ -254,17 +292,17 @@ export function VitalsLabsPanel({
               />
             </label>
           </div>
-          <button
+          <Button
             type="submit"
-            disabled={recordVitalsMutation.isPending}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-sm"
+            variant="primary"
+            loading={recordVitalsMutation.isPending}
           >
-            <Plus className="w-4 h-4" />
-            {recordVitalsMutation.isPending ? 'Recording...' : 'Record Vitals'}
-          </button>
-          {formError && (
-            <p role="alert" className="text-xs font-semibold text-rose-600 dark:text-rose-400">
-              {formError}
+            <Plus className="w-4 h-4" aria-hidden="true" />
+            <span>{recordVitalsMutation.isPending ? 'Recording...' : 'Record Vitals'}</span>
+          </Button>
+          {vitalsError && (
+            <p role="alert" className="text-xs font-semibold text-rose-700 dark:text-rose-300">
+              {vitalsError}
             </p>
           )}
         </form>
@@ -273,51 +311,132 @@ export function VitalsLabsPanel({
       {/* Diagnostic Lab Orders Column */}
       <section className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-lg space-y-6">
         <div className="flex items-center gap-2.5">
-          <div className="w-10 h-10 rounded-xl bg-cyan-50 dark:bg-cyan-950 text-cyan-600 dark:text-cyan-400 flex items-center justify-center">
-            <FlaskConical className="w-5 h-5" />
+          <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950 text-[#14533C] dark:text-emerald-400 flex items-center justify-center">
+            <FlaskConical className="w-5 h-5" aria-hidden="true" />
           </div>
           <div>
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+            <h2 className="text-base font-bold text-[#132238] dark:text-white">
               Diagnostic Lab Orders
             </h2>
-            <p className="text-xs text-slate-500">Pathology &amp; diagnostic tests prescribed</p>
+            <p className="text-xs text-slate-600 dark:text-slate-400">Pathology &amp; diagnostic tests prescribed</p>
           </div>
         </div>
 
-        <div className="space-y-3 max-h-64 overflow-y-auto pr-1">
-          {labsQuery.data && labsQuery.data.length > 0 ? (
+        <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
+          {labsQuery.isLoading ? (
+            <PageSkeleton rows={2} label="Loading diagnostic lab orders..." />
+          ) : labsQuery.isError ? (
+            <ErrorRetryCard
+              message="Failed to load diagnostic lab orders."
+              onRetry={() => labsQuery.refetch()}
+            />
+          ) : labsQuery.data && labsQuery.data.length > 0 ? (
             labsQuery.data.map((order) => (
               <div
                 key={order.id}
-                className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/60 flex items-start justify-between gap-3"
+                className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/60 space-y-2.5"
               >
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-sm text-slate-900 dark:text-white">
-                      {order.testName}
-                    </span>
-                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300">
-                      {order.testCode}
-                    </span>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-sm text-[#132238] dark:text-white">
+                        {order.testName}
+                      </span>
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300">
+                        {order.testCode}
+                      </span>
+                    </div>
+                    {order.instructions && (
+                      <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">{order.instructions}</p>
+                    )}
                   </div>
-                  {order.instructions && (
-                    <p className="text-xs text-slate-500 mt-1">{order.instructions}</p>
-                  )}
+                  <div className="text-right shrink-0 space-y-1 flex flex-col items-end">
+                    <span
+                      className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                        order.urgency === 'STAT'
+                          ? 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300'
+                          : order.urgency === 'URGENT'
+                          ? 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300'
+                          : 'bg-emerald-100 text-[#14533C] dark:bg-emerald-950 dark:text-emerald-300'
+                      }`}
+                    >
+                      {order.urgency}
+                    </span>
+                    <StatusPill status={order.status} />
+                  </div>
                 </div>
-                <div className="text-right shrink-0 space-y-1">
-                  <span
-                    className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                      order.urgency === 'STAT'
-                        ? 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300'
-                        : order.urgency === 'URGENT'
-                        ? 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300'
-                        : 'bg-teal-100 text-teal-700 dark:bg-teal-950 dark:text-teal-300'
-                    }`}
-                  >
-                    {order.urgency}
-                  </span>
-                  <p className="text-[10px] font-semibold text-slate-500">{order.status}</p>
-                </div>
+
+                {isDoctor && order.status !== 'COMPLETED' && order.status !== 'CANCELLED' && (
+                  <div className="pt-2 border-t border-slate-200/70 dark:border-slate-700/60 space-y-2 text-xs">
+                    {order.status === 'ORDERED' && (
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          loading={updateLabMutation.isPending}
+                          onClick={() =>
+                            updateLabMutation.mutate({ orderId: order.id, status: 'SAMPLE_COLLECTED' })
+                          }
+                        >
+                          Mark Sample Collected
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="danger"
+                          loading={updateLabMutation.isPending}
+                          onClick={() =>
+                            updateLabMutation.mutate({ orderId: order.id, status: 'CANCELLED' })
+                          }
+                        >
+                          Cancel Order
+                        </Button>
+                      </div>
+                    )}
+                    {order.status === 'SAMPLE_COLLECTED' && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        loading={updateLabMutation.isPending}
+                        onClick={() =>
+                          updateLabMutation.mutate({ orderId: order.id, status: 'PROCESSING' })
+                        }
+                      >
+                        Start Lab Processing
+                      </Button>
+                    )}
+                    {order.status === 'PROCESSING' && (
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <label htmlFor={`lab-res-${order.id}`} className="visually-hidden">
+                          Result notes for {order.testName}
+                        </label>
+                        <input
+                          id={`lab-res-${order.id}`}
+                          type="text"
+                          value={resultDrafts[order.id] || ''}
+                          onChange={(e) =>
+                            setResultDrafts((prev) => ({ ...prev, [order.id]: e.target.value }))
+                          }
+                          placeholder="Summary findings (e.g. Hemoglobin 13.8 g/dL, normal)"
+                          className="flex-1 min-h-[44px] p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs"
+                        />
+                        <Button
+                          type="button"
+                          variant="primary"
+                          loading={updateLabMutation.isPending}
+                          onClick={() =>
+                            updateLabMutation.mutate({
+                              orderId: order.id,
+                              status: 'COMPLETED',
+                              results: resultDrafts[order.id]?.trim() || 'Within normal reference range',
+                            })
+                          }
+                        >
+                          Record Results &amp; Complete
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             ))
           ) : (
@@ -335,53 +454,83 @@ export function VitalsLabsPanel({
             }}
             className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3 text-xs"
           >
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
               Order Diagnostic Test
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <input
-                type="text"
-                required
-                value={testName}
-                onChange={(e) => setTestName(e.target.value)}
-                placeholder="Test Name"
-                className="sm:col-span-2 p-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
-              />
-              <input
-                type="text"
-                required
-                value={testCode}
-                onChange={(e) => setTestCode(e.target.value)}
-                placeholder="Code"
-                className="p-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
-              />
+              <div className="sm:col-span-2">
+                <label htmlFor="lab-test-name" className="block font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  Test Name
+                </label>
+                <input
+                  id="lab-test-name"
+                  type="text"
+                  required
+                  value={testName}
+                  onChange={(e) => setTestName(e.target.value)}
+                  aria-describedby={labError ? 'lab-form-error' : undefined}
+                  placeholder="Test Name"
+                  className="w-full min-h-[44px] p-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                />
+              </div>
+              <div>
+                <label htmlFor="lab-test-code" className="block font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  Code
+                </label>
+                <input
+                  id="lab-test-code"
+                  type="text"
+                  required
+                  value={testCode}
+                  onChange={(e) => setTestCode(e.target.value)}
+                  placeholder="Code"
+                  className="w-full min-h-[44px] p-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                />
+              </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <select
-                value={urgency}
-                onChange={(e) => setUrgency(e.target.value as 'ROUTINE' | 'URGENT' | 'STAT')}
-                className="p-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
-              >
-                <option value="ROUTINE">ROUTINE</option>
-                <option value="URGENT">URGENT</option>
-                <option value="STAT">STAT</option>
-              </select>
-              <input
-                type="text"
-                value={instructions}
-                onChange={(e) => setInstructions(e.target.value)}
-                placeholder="Patient instructions"
-                className="sm:col-span-2 p-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
-              />
+              <div>
+                <label htmlFor="lab-urgency" className="block font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  Urgency
+                </label>
+                <select
+                  id="lab-urgency"
+                  value={urgency}
+                  onChange={(e) => setUrgency(e.target.value as 'ROUTINE' | 'URGENT' | 'STAT')}
+                  className="w-full min-h-[44px] p-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                >
+                  <option value="ROUTINE">ROUTINE</option>
+                  <option value="URGENT">URGENT</option>
+                  <option value="STAT">STAT</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="lab-instructions" className="block font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  Instructions
+                </label>
+                <input
+                  id="lab-instructions"
+                  type="text"
+                  value={instructions}
+                  onChange={(e) => setInstructions(e.target.value)}
+                  placeholder="Patient instructions"
+                  className="w-full min-h-[44px] p-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                />
+              </div>
             </div>
-            <button
+            <Button
               type="submit"
-              disabled={createLabMutation.isPending}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white font-bold shadow-sm"
+              variant="primary"
+              loading={createLabMutation.isPending}
             >
-              <Plus className="w-4 h-4" />
-              {createLabMutation.isPending ? 'Ordering...' : 'Issue Lab Order'}
-            </button>
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              <span>{createLabMutation.isPending ? 'Ordering...' : 'Issue Lab Order'}</span>
+            </Button>
+            {labError && (
+              <p id="lab-form-error" role="alert" className="text-xs font-semibold text-rose-700 dark:text-rose-300">
+                {labError}
+              </p>
+            )}
           </form>
         )}
       </section>

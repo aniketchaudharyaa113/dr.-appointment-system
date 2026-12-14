@@ -16,7 +16,11 @@ import {
 } from 'lucide-react';
 import { fetchApi } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
+import { resolveAuthViewState } from '@/lib/auth-gate';
 import { ClientTime } from '@/components/client-time';
+import { buttonClasses } from '@/components/ui/button';
+import { StatusPill } from '@/components/ui/status-pill';
+import { EmptyStateCard, ErrorRetryCard, PageSkeleton } from '@/components/ui/state-panels';
 
 interface HealthPassportResponse {
   patient: { id: string; name: string; email: string; phone?: string | null } | null;
@@ -56,11 +60,15 @@ interface HealthPassportResponse {
 
 export default function HealthPassportPage() {
   const { user: currentUser, isLoading: isAuthLoading } = useAuth();
+  const authViewState = resolveAuthViewState({
+    isAuthLoading,
+    isAuthenticated: Boolean(currentUser),
+  });
   const [knowledgeQueryText, setKnowledgeQueryText] = useState('telehealth video consultation');
 
   const passportQuery = useQuery({
     queryKey: ['patient-health-passport', currentUser?.id],
-    enabled: Boolean(currentUser),
+    enabled: authViewState === 'authenticated',
     queryFn: () => fetchApi<HealthPassportResponse>('/patients/health-passport'),
   });
 
@@ -68,30 +76,30 @@ export default function HealthPassportPage() {
     results: Array<{ id: string; source: string; title: string; excerpt: string }>;
   }>({
     queryKey: ['passport-knowledge', knowledgeQueryText],
-    enabled: Boolean(currentUser) && knowledgeQueryText.trim().length >= 3,
+    enabled: authViewState === 'authenticated' && knowledgeQueryText.trim().length >= 3,
     queryFn: () =>
       fetchApi(`/search/knowledge?q=${encodeURIComponent(knowledgeQueryText.trim())}&limit=3`),
   });
 
-  if (isAuthLoading) {
+  if (authViewState === 'loading') {
     return (
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 text-center text-sm text-slate-500">
-        Loading Health Passport...
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+        <PageSkeleton rows={4} label="Loading Health Passport..." />
       </div>
     );
   }
 
-  if (!currentUser) {
+  if (authViewState === 'unauthenticated') {
     return (
       <div className="max-w-2xl mx-auto px-4 py-16 text-center space-y-4">
-        <AlertCircle className="w-10 h-10 text-teal-600 mx-auto" />
-        <h1 className="text-xl font-bold">Sign In to View Your Health Passport</h1>
-        <p className="text-sm text-slate-500">
+        <AlertCircle className="w-10 h-10 text-[#14533C] dark:text-emerald-400 mx-auto" />
+        <h1 className="text-xl font-bold text-[#132238] dark:text-white">Sign In to View Your Health Passport</h1>
+        <p className="text-sm text-slate-600 dark:text-slate-400">
           Access your longitudinal vitals telemetry, diagnostic lab orders, and immutable digital prescriptions.
         </p>
         <Link
           href="/auth/login?redirect=/passport"
-          className="inline-block px-5 py-2.5 rounded-xl bg-teal-600 text-white text-xs font-bold"
+          className={buttonClasses({ variant: 'primary', size: 'md' })}
         >
           Sign In
         </Link>
@@ -105,21 +113,21 @@ export default function HealthPassportPage() {
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
         <div>
-          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-600 dark:text-teal-400 mb-1">
+          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#14533C] dark:text-emerald-400 mb-1">
             <ShieldCheck className="w-4 h-4" aria-hidden="true" />
             <span>ABDM-Ready Longitudinal Record</span>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-[#132238] dark:text-white">
             Patient Health Passport
           </h1>
-          <p className="text-xs text-slate-500 mt-1">
+          <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
             {data?.patient ? `${data.patient.name} • ${data.patient.email}` : 'Loading patient profile...'}
           </p>
         </div>
         <button
           type="button"
           onClick={() => window.print()}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-800 text-white text-xs font-bold shadow-sm hover:bg-slate-800 print:hidden"
+          className={buttonClasses({ variant: 'primary', size: 'md', className: 'print:hidden self-start sm:self-center' })}
         >
           <Printer className="w-4 h-4" aria-hidden="true" />
           <span>Print Clinical Summary</span>
@@ -127,22 +135,19 @@ export default function HealthPassportPage() {
       </div>
 
       {passportQuery.isLoading ? (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="h-44 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 animate-pulse" />
-          ))}
-        </div>
+        <PageSkeleton rows={4} label="Fetching health passport records..." />
       ) : passportQuery.isError ? (
-        <div className="p-6 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900 text-sm text-rose-700 dark:text-rose-300">
-          Failed to load Health Passport: {(passportQuery.error as Error)?.message}
-        </div>
+        <ErrorRetryCard
+          message={`Failed to load Health Passport: ${(passportQuery.error as Error)?.message || 'Network error'}`}
+          onRetry={() => passportQuery.refetch()}
+        />
       ) : (
         <>
           {/* Latest Vitals */}
-          <section className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
+          <section className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-[#e3ece7] dark:border-slate-800 shadow-sm space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold flex items-center gap-2">
-                <HeartPulse className="w-5 h-5 text-teal-600" aria-hidden="true" />
+              <h2 className="text-lg font-bold text-[#132238] dark:text-white flex items-center gap-2">
+                <HeartPulse className="w-5 h-5 text-[#14533C] dark:text-emerald-400" aria-hidden="true" />
                 Latest Recorded Vitals
               </h2>
               {data?.latestVitals && (
@@ -185,9 +190,9 @@ export default function HealthPassportPage() {
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Diagnostic Lab Orders */}
-            <section className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
-              <h2 className="text-lg font-bold flex items-center gap-2">
-                <FlaskConical className="w-5 h-5 text-cyan-600" aria-hidden="true" />
+            <section className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-[#e3ece7] dark:border-slate-800 shadow-sm space-y-4">
+              <h2 className="text-lg font-bold text-[#132238] dark:text-white flex items-center gap-2">
+                <FlaskConical className="w-5 h-5 text-[#14533C] dark:text-emerald-400" aria-hidden="true" />
                 Diagnostic Lab Orders ({data?.labOrders.length ?? 0})
               </h2>
               {data?.labOrders && data.labOrders.length > 0 ? (
@@ -196,20 +201,14 @@ export default function HealthPassportPage() {
                     <div key={o.id} className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 space-y-2">
                       <div className="flex justify-between items-start gap-3">
                         <div>
-                          <p className="font-bold text-sm">
+                          <p className="font-bold text-sm text-[#132238] dark:text-white">
                             {o.testName} <span className="text-xs font-mono text-slate-500">({o.testCode})</span>
                           </p>
-                          <p className="text-xs text-slate-500 mt-0.5">Ordered by {o.doctorName}</p>
+                          <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">Ordered by {o.doctorName}</p>
                         </div>
-                        <div className="text-right">
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                            o.status === 'COMPLETED'
-                              ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
-                              : 'bg-cyan-100 text-cyan-700 dark:bg-cyan-950 dark:text-cyan-300'
-                          }`}>
-                            {o.status}
-                          </span>
-                          <p className="text-[10px] text-slate-500 mt-1">{o.urgency}</p>
+                        <div className="text-right flex flex-col items-end gap-1">
+                          <StatusPill status={o.status} />
+                          <p className="text-[10px] text-slate-500">{o.urgency}</p>
                         </div>
                       </div>
 
@@ -224,7 +223,7 @@ export default function HealthPassportPage() {
                               {o.resultsJson.summary ? (
                                 <p className="font-sans text-xs text-slate-700 dark:text-slate-200">{String(o.resultsJson.summary)}</p>
                               ) : (
-                                <pre className="text-[11px] whitespace-pre-wrap text-teal-700 dark:text-teal-300">
+                                <pre className="text-[11px] whitespace-pre-wrap text-[#14533C] dark:text-emerald-300">
                                   {JSON.stringify(o.resultsJson, null, 2)}
                                 </pre>
                               )}
@@ -237,7 +236,7 @@ export default function HealthPassportPage() {
                             </p>
                           )}
                           {o.completedAt && (
-                            <span className="text-[10px] text-slate-400 block">
+                            <span className="text-[10px] text-slate-500 block">
                               Completed <ClientTime datetime={o.completedAt} mode="time" />
                             </span>
                           )}
@@ -247,14 +246,18 @@ export default function HealthPassportPage() {
                   ))}
                 </div>
               ) : (
-                <p className="text-xs text-slate-500">No diagnostic lab orders recorded.</p>
+                <EmptyStateCard
+                  icon={<FlaskConical className="w-6 h-6 text-slate-400" />}
+                  title="No diagnostic lab orders"
+                  description="Prescribed lab panels and findings appear here after consultations."
+                />
               )}
             </section>
 
             {/* Digital Prescriptions */}
-            <section className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
-              <h2 className="text-lg font-bold flex items-center gap-2">
-                <FileText className="w-5 h-5 text-teal-600" aria-hidden="true" />
+            <section className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-[#e3ece7] dark:border-slate-800 shadow-sm space-y-4">
+              <h2 className="text-lg font-bold text-[#132238] dark:text-white flex items-center gap-2">
+                <FileText className="w-5 h-5 text-[#14533C] dark:text-emerald-400" aria-hidden="true" />
                 Immutable Digital Prescriptions ({data?.prescriptions.length ?? 0})
               </h2>
               {data?.prescriptions && data.prescriptions.length > 0 ? (
@@ -262,15 +265,15 @@ export default function HealthPassportPage() {
                   {data.prescriptions.map((rx) => (
                     <div key={rx.id} className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 space-y-1.5">
                       <div className="flex items-center justify-between">
-                        <p className="font-bold text-sm">{rx.diagnosis}</p>
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-teal-100 text-teal-700 dark:bg-teal-950 dark:text-teal-300">
+                        <p className="font-bold text-sm text-[#132238] dark:text-white">{rx.diagnosis}</p>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-[#14533C] dark:bg-emerald-950 dark:text-emerald-300">
                           v{rx.currentVersion}
                         </span>
                       </div>
-                      <p className="text-xs text-slate-500">Issued by {rx.doctorName}</p>
+                      <p className="text-xs text-slate-600 dark:text-slate-400">Issued by {rx.doctorName}</p>
                       <Link
                         href={`/consultation/${rx.appointmentId}?tab=prescription`}
-                        className="inline-block text-xs font-semibold text-teal-600 hover:underline pt-1"
+                        className="inline-block text-xs font-semibold text-[#14533C] dark:text-emerald-400 hover:underline pt-1"
                       >
                         View full prescription &rarr;
                       </Link>
@@ -278,20 +281,24 @@ export default function HealthPassportPage() {
                   ))}
                 </div>
               ) : (
-                <p className="text-xs text-slate-500">No digital prescriptions issued yet.</p>
+                <EmptyStateCard
+                  icon={<FileText className="w-6 h-6 text-slate-400" />}
+                  title="No digital prescriptions yet"
+                  description="Signed prescriptions issued after consultations appear here."
+                />
               )}
             </section>
           </div>
 
           {/* Clinical Protocol Knowledge Lookup (pgvector RAG) */}
-          <section className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4 print:hidden">
+          <section className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-[#e3ece7] dark:border-slate-800 shadow-sm space-y-4 print:hidden">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h2 className="text-base font-bold flex items-center gap-2 text-slate-900 dark:text-white">
-                  <BookOpen className="w-5 h-5 text-emerald-600" aria-hidden="true" />
+                <h2 className="text-base font-bold flex items-center gap-2 text-[#132238] dark:text-white">
+                  <BookOpen className="w-5 h-5 text-[#198754]" aria-hidden="true" />
                   <span>Clinical Protocol &amp; Policy Lookup (pgvector RAG)</span>
                 </h2>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-600 dark:text-slate-400">
                   Search verified triage guidelines, lab prep instructions, and telehealth policies.
                 </p>
               </div>
@@ -307,27 +314,34 @@ export default function HealthPassportPage() {
                     value={knowledgeQueryText}
                     onChange={(e) => setKnowledgeQueryText(e.target.value)}
                     placeholder="e.g. chest pain, video consent, refund"
-                    className="w-full bg-transparent text-xs text-slate-900 dark:text-white focus:outline-none"
+                    className="w-full min-h-[28px] bg-transparent text-xs text-[#132238] dark:text-white focus:outline-none"
                   />
                 </div>
               </search>
             </div>
-            {protocolSearch.data && protocolSearch.data.results.length > 0 ? (
+            {protocolSearch.isError ? (
+              <ErrorRetryCard
+                message="Unable to search clinical knowledge guidelines."
+                onRetry={() => protocolSearch.refetch()}
+              />
+            ) : protocolSearch.isLoading ? (
+              <PageSkeleton rows={1} label="Searching clinical guidelines..." />
+            ) : protocolSearch.data && protocolSearch.data.results.length > 0 ? (
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 {protocolSearch.data.results.map((item) => (
                   <div
                     key={item.id}
                     className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60 space-y-1.5"
                   >
-                    <p className="text-xs font-bold text-emerald-700 dark:text-emerald-300">{item.title}</p>
+                    <p className="text-xs font-bold text-[#14533C] dark:text-emerald-300">{item.title}</p>
                     <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">{item.excerpt}</p>
-                    <span className="text-[10px] font-mono text-slate-400 block">{item.source}</span>
+                    <span className="text-[10px] font-mono text-slate-500 block">{item.source}</span>
                   </div>
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-slate-400">
-                Enter a clinical keyword to retrieve indexed protocol excerpts.
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                Enter a clinical keyword (at least 3 characters) to retrieve indexed protocol excerpts.
               </p>
             )}
           </section>
