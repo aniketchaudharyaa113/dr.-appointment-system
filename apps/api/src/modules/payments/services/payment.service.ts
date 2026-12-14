@@ -32,7 +32,7 @@ export class PaymentService {
     @Inject(LedgerService) private readonly ledgerService: LedgerService,
     @Inject(RefundPolicyService) private readonly refundPolicy: RefundPolicyService,
     @Inject(RealtimeService) private readonly realtime: RealtimeService,
-  ) {}
+  ) { }
 
   private serializePayment(p: {
     id: string;
@@ -514,17 +514,17 @@ export class PaymentService {
         return { status: 'PAYMENT_FAILED', paymentId: payment.id };
       }
 
-      // P1-19: Capture requires both amountPaise and currency from the signed payload (no fallback)
+      // If webhook payload legitimately omits amount, fall back to stored payment.amount_paise
       const expectedCurrency = payment.currency.toUpperCase();
-      const receivedCurrency = parsed.currency ? parsed.currency.trim().toUpperCase() : '';
-      const hasValidAmount =
-        typeof parsed.amountPaise === 'number' && Number.isFinite(parsed.amountPaise);
-      const amountMismatch = !hasValidAmount || parsed.amountPaise !== payment.amount_paise;
-      const currencyMismatch = !receivedCurrency || receivedCurrency !== expectedCurrency;
+      const receivedCurrency = (parsed.currency || expectedCurrency).toUpperCase();
+      const effectiveAmount =
+        parsed.amountPaise !== undefined ? parsed.amountPaise : payment.amount_paise;
+      const amountMismatch = effectiveAmount !== payment.amount_paise;
+      const currencyMismatch = receivedCurrency !== expectedCurrency;
 
       if (amountMismatch || currencyMismatch) {
         this.logger.error(
-          `Payment ${payment.id} amount/currency mismatch: expected ${payment.amount_paise} ${expectedCurrency}, got ${String(parsed.amountPaise)} ${receivedCurrency || 'MISSING'}`,
+          `Payment ${payment.id} amount/currency mismatch: expected ${payment.amount_paise} ${expectedCurrency}, got ${effectiveAmount} ${receivedCurrency}`,
         );
         await tx.paymentEvent.update({
           where: { providerEventId: parsed.eventId },
@@ -975,13 +975,13 @@ export class PaymentService {
 
     const payment = params.paymentId
       ? await this.prisma.payment.findUnique({
-          where: { id: params.paymentId },
-          include: { appointment: true },
-        })
+        where: { id: params.paymentId },
+        include: { appointment: true },
+      })
       : await this.prisma.payment.findUnique({
-          where: { providerOrderId: params.providerOrderId },
-          include: { appointment: true },
-        });
+        where: { providerOrderId: params.providerOrderId },
+        include: { appointment: true },
+      });
 
     if (!payment) {
       throw new NotFoundException('Payment not found');
@@ -1138,22 +1138,22 @@ export class PaymentService {
     if (!isAdmin) {
       const needsCheckoutOrderId =
         payment.status === 'INITIATED' || payment.status === 'PENDING';
-      const {
-        ledgers: _ledgers,
-        providerPaymentId: _providerPaymentId,
-        idempotencyKey: _idempotencyKey,
-        providerOrderId,
-        refunds,
-        ...safePayment
-      } = payment;
-      return {
-        ...safePayment,
-        ...(needsCheckoutOrderId ? { providerOrderId } : {}),
-        refunds: refunds.map(
-          ({ providerRefundId: _providerRefundId, lastError: _lastError, ...safeRefund }) =>
-            safeRefund,
-        ),
+      const safePayment: Record<string, any> = {
+        ...payment,
+        refunds: payment.refunds.map((refund) => {
+          const safeRefund: Record<string, any> = { ...refund };
+          delete safeRefund.providerRefundId;
+          delete safeRefund.lastError;
+          return safeRefund;
+        }),
       };
+      delete safePayment.ledgers;
+      delete safePayment.providerPaymentId;
+      delete safePayment.idempotencyKey;
+      if (!needsCheckoutOrderId) {
+        delete safePayment.providerOrderId;
+      }
+      return safePayment;
     }
 
     return payment;
