@@ -215,7 +215,7 @@ export default function DoctorProfilePage() {
 
   const waitlistMutation = useMutation({
     mutationFn: () =>
-      fetchApi<{ id: string; status: string }>('/waitlist/join', {
+      fetchApi<{ id: string; status: string }>('/waitlists/join', {
         method: 'POST',
         body: JSON.stringify({
           doctorId,
